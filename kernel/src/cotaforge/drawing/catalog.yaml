@@ -81,6 +81,16 @@ rules:
     sources: [prompt, guide]
     checks: []
     weight: debt
+  - id: drawing.drafter_looks_first
+    step: review
+    text: >-
+      Before anybody else is asked to review a sheet, the drafter captures the whole sheet after its last change, reads it as
+      the shop would and fixes the obvious: an undimensioned feature, an empty title-block field, a view that adds nothing.
+      The reviewer judges with criterion; it is never the first to find what the drafter could see.
+    origin: owner
+    sources: [owner]
+    gate: "request_review refuses until a whole-sheet capture was taken after the last change (every review mode) and, when somebody outside the drafter reviews, until the title-block row, the size and place of every feature, the process and every view that adds nothing are fixed"
+    weight: gate
   - id: process.declared
     step: purpose
     text: >-
@@ -101,6 +111,16 @@ rules:
     origin: owner
     sources: [prompt, guide, checks, memory_base]
     checks: [view_adds_nothing, view_duplicate]
+    weight: blocks
+  - id: views.hidden_only_view_adds_nothing
+    step: views
+    applies: {not_sheet_types: [exploded, nesting]}
+    text: >-
+      A view that shows only its outline and hidden lines, while a section of the same sheet cuts every hole and feature of the
+      part, adds nothing: the section shows what the hidden lines hint at. It goes, and its dimensions stay on the section.
+    origin: owner
+    sources: [owner, checks]
+    checks: [view_adds_nothing]
     weight: blocks
   - id: views.redundant
     step: views
@@ -325,6 +345,17 @@ rules:
     sources: [requirements, prompt, checks, memory_base]
     checks: [hole_not_located, hole_partly_located, hole_no_callout, feature_no_dimension, feature_not_located,
              round_no_dimension, pattern_not_polar, hole_no_reference]
+    weight: blocks
+  - id: dimensions.every_feature_sized_and_located
+    step: dimensions
+    applies: {sheet_types: [part], not_sheet_types: [exploded, nesting]}
+    text: >-
+      Every feature of a part sheet (hole and hole group, pocket, slot, step and shoulder, keyway, thread) has its size and its
+      location on the sheet, as a dimension, a callout or a note. A feature the engineer dimensioned by hand on the page is
+      covered; the review finds the rest and names the feature and what is missing (size, location, or both).
+    origin: owner
+    sources: [owner, checks]
+    checks: [hole_no_callout, hole_not_located, feature_no_dimension, feature_not_located, thread_no_callout]
     weight: blocks
   - id: dimensions.functional_direct
     step: dimensions
@@ -697,6 +728,16 @@ rules:
     sources: [requirements, checks, memory_base]
     checks: [notes_material, material_title_block_empty, material_inconsistent, material_only_in_note,
              title_block_field_empty, title_block_overflow]
+    weight: blocks
+  - id: title.block_filled_on_part_sheet
+    step: notes
+    applies: {sheet_types: [part]}
+    text: >-
+      On a part sheet the title block is never left empty: the material (with its starting form) and the scale are filled, and
+      the manufacturing process or route is on the sheet, in a note, because the template has no field for it.
+    origin: owner
+    sources: [owner, checks]
+    checks: [notes_material, material_title_block_empty, title_block_field_empty]
     weight: blocks
   - id: notes.edge_state
     step: notes

@@ -623,6 +623,49 @@ def _touching(ctx: Context, feature: FeatureInfo, ref: dict[str, Any]) -> bool:
     return bool(ctx.geometry.faces_at(tuple(ref["at"]), feature.faces))  # type: ignore[arg-type]
 
 
+HAND_DIMENSIONS_MIN = 2
+"""Dimensions the engineer put by hand on the TechDraw page, in the view that looks at a feature face-on, for the review to take
+the feature as dimensioned: a size and a place."""
+
+
+def _feature_axis(ctx: Context, feature: FeatureInfo) -> tuple[float, float, float] | None:
+    """The direction a cut or a round was made along, read from its faces: the one that the axes of its cylinders are parallel to
+    and the normals of its plane faces are square to (the walls of a pocket are square to the way the tool went in). ``None`` when
+    the faces say nothing."""
+    faces = []
+    for face_id in feature.faces:
+        try:
+            faces.append(ctx.geometry.face(face_id))
+        except ItemError:
+            continue
+    candidates = [unit_vector(v) for f in faces for v in (f.normal, f.axis_dir) if v is not None]
+    best: tuple[int, tuple[float, float, float]] | None = None
+    for d in candidates:
+        score = sum(
+            1
+            for f in faces
+            if (f.axis_dir is not None and parallel(f.axis_dir, d, 1e-6))
+            or (f.axis_dir is None and f.normal is not None and abs(dot(unit_vector(f.normal), d)) < 1e-6)
+        )
+        if score and (best is None or score > best[0]):
+            best = (score, d)
+    return best[1] if best is not None else None
+
+
+def _covered_by_hand(ctx: Context, feature: FeatureInfo) -> bool:
+    """Whether the engineer dimensioned the feature on the page himself: the page holds at least ``HAND_DIMENSIONS_MIN`` dimensions
+    of his own in a view that looks along the way the feature was cut (the floor of a pocket seen face-on). The page does not say
+    which feature a hand dimension measures, so this is a reading of where he worked, never a proof: the review does not argue
+    with his dimensions."""
+    by_hand = ctx.extras.get("hand_marks", {})
+    if not any(count >= HAND_DIMENSIONS_MIN for count in by_hand.values()):
+        return False
+    axis = _feature_axis(ctx, feature)
+    return axis is not None and any(
+        by_hand.get(name, 0) >= HAND_DIMENSIONS_MIN and view.looks_along(axis) for name, view in ctx.views.items()
+    )
+
+
 def _feature_dimensions(data: ReviewInput) -> list[Finding]:
     ctx = data.ctx
     out: list[Finding] = []
@@ -631,6 +674,8 @@ def _feature_dimensions(data: ReviewInput) -> list[Finding]:
         if feature.kind not in ("cut", "chamfer", "fillet") or not feature.faces:
             continue
         if feature.kind == "cut" and _hole_like(ctx, feature):
+            continue
+        if _covered_by_hand(ctx, feature):
             continue
         size: list[str] = []
         place: list[str] = []

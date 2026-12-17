@@ -13,6 +13,8 @@
 * ``dimension_redundant``: lengths of one view along one axis that close a loop (one is the sum or difference of others); it holds the export;
 * ``dimension_on_hidden``: a dimension of the page that measures on a hidden line (``sheet_hiddendims``); it holds the export;
 * ``text_over_text``: two lines of text of the TechDraw page printed one on the other (the lines of a note); it HOLDS an export;
+* ``view_adds_nothing`` (``_hidden_only_views``): a view whose visible lines are only its outline and whose hidden lines belong to
+  features that a section of the same sheet cuts: the section already shows them, the view adds nothing (owner's rule, 2026-12-16);
 * ``view_duplicate``: two views that draw the same thing (the same direction, or two sides of a part of revolution: the profile
   twice); it HOLDS an export;
 * ``arrows_inside_short``: a short dimension with its arrows inside.
@@ -26,10 +28,11 @@ and answerable, they never hold an export (``sheet_checks.NON_BLOCKING``).
 import math
 from typing import Any
 
+import sheet_checks
 import sheet_viewrules as rules
 from sheet_collide import ink_of, segments_of
 from sheet_context import Context, ViewInfo
-from sheet_model import CONTOUR, Line, Polyline, Solid
+from sheet_model import CONTOUR, HIDDEN, Line, Polyline, Solid, Text
 from sheet_review import Finding, ReviewInput, _end_view_of_coaxial_part, _unused_views
 from sheet_units import KIND_ITEM
 
@@ -52,6 +55,7 @@ def check(data: ReviewInput) -> list[Finding]:
         *_short(data),
         *_redundant(data),
         *_duplicate_views(data),
+        *_hidden_only_views(data),
         *_dimension_twice(data),
         *_dimension_redundant(data),
         *_text_over_text(data),
@@ -106,6 +110,111 @@ def _duplicate_views(data: ReviewInput) -> list[Finding]:
             f"drawing(action=\"remove_view\", views=[\"{name}\"]) and put its dimensions on {keep}; it stays only if the engineer orders it with his reason (by=, reason=).",
         )
         out.append(Finding("view_duplicate", "warning", text, (name,), key=name))
+    return out
+
+
+# --- a view that only has hidden lines a section already shows ------------------------------------------------------------------
+
+OUTLINE_BAND_MM = 3.5
+"""A visible line this close to the outline of its view (on paper) is the outline: an edge, the line of a chamfer. A step or a
+notch in the outline is deeper than that, so a view that shows one is not a view of hidden lines only."""
+CUT_TOL_MM = 0.05
+
+
+def _on_outline(entity: Any, box: tuple[float, float, float, float]) -> bool:
+    """Whether every segment of ``entity`` lies in the band along the outline ``box`` of its view."""
+    segments = segments_of([entity])
+    if not segments:
+        return True
+    for x1, y1, x2, y2 in segments:
+        for x, y in ((x1, y1), (x2, y2), ((x1 + x2) / 2, (y1 + y2) / 2)):
+            inside = min(x - box[0], box[2] - x, y - box[1], box[3] - y)
+            if inside > OUTLINE_BAND_MM:
+                return False
+    return True
+
+
+def _cut_by(planes: list[tuple[Any, Any]], points: list[tuple[float, float, float]]) -> bool:
+    """Whether one of the cutting planes (point, normal) passes through the points: they lie on both sides of it, or on it."""
+    for at, normal in planes:
+        n = _unit(normal)
+        offsets = [sum((p[i] - at[i]) * n[i] for i in range(3)) for p in points]
+        if offsets and min(offsets) <= CUT_TOL_MM and max(offsets) >= -CUT_TOL_MM:
+            return True
+    return False
+
+
+def _feature_points(ctx: Context, faces: list[str]) -> list[tuple[float, float, float]]:
+    out: list[tuple[float, float, float]] = []
+    for face_id in faces:
+        try:
+            out.append(tuple(ctx.geometry.face(face_id).point))  # type: ignore[arg-type]
+        except Exception:  # noqa: BLE001, S112 - a face the model no longer has says nothing about the cut
+            continue
+    return out
+
+
+def _sections_cut_everything(data: ReviewInput) -> bool:
+    """Whether every hole and every feature that is not an outline corner is cut by a section of this sheet (its plane passes
+    along the axis of the hole or through the faces of the feature). A part with nothing to cut is not covered."""
+    ctx = data.ctx
+    planes = [tuple(p) for p in ctx.extras.get("section_planes", {}).values()]
+    if not planes:
+        return False
+    seen = 0
+    for stack in sheet_checks._stack_list(ctx):
+        for hole in stack:
+            seen += 1
+            n = _unit(hole.direction)
+            if not any(
+                abs(sum((hole.centre[i] - at[i]) * _unit(nor)[i] for i in range(3))) <= CUT_TOL_MM
+                and abs(sum(n[i] * _unit(nor)[i] for i in range(3))) <= SAME_PLANE
+                for at, nor in planes
+            ):
+                return False
+    wall_ids = {f for h in ctx.holes for f in h.faces}
+    for feature in data.features:
+        if feature.outline or not feature.faces or set(feature.faces) <= wall_ids:
+            continue
+        seen += 1
+        if not _cut_by(planes, _feature_points(ctx, feature.faces)):
+            return False
+    return seen > 0
+
+
+def _hidden_only_views(data: ReviewInput) -> list[Finding]:
+    """A standard view whose visible lines are only its outline, while the lines inside it are hidden ones, on a sheet whose
+    sections cut every hole and feature of the part: the section shows what the hidden lines hint at, so the view adds nothing
+    (it is read as a rectangle with dashes). Another check holds the view that carries nothing at all; this one the view that
+    carries only what a section carries better. It stays only if the engineer orders it with his reason."""
+    ctx = data.ctx
+    if ctx.assembly is not None or ctx.weldment is not None or ctx.geometry is None or not ctx.extras.get("section_planes"):
+        return []
+    ink = [e for e in ctx.extras.get("view_ink", []) if getattr(e, "layer", None) == CONTOUR and not isinstance(e, Text)]
+    hidden = [e for e in data.sheet.entities if getattr(e, "layer", None) == HIDDEN and not isinstance(e, Text)]
+    if not ink or not hidden:
+        return []
+    out: list[Finding] = []
+    covered: bool | None = None
+    labels = ", ".join(ctx.extras.get("section_planes", {}))
+    for name, view in ctx.views.items():
+        if view.derived or not any(sheet_checks._middle_in(e, view.box, 0.0) for e in hidden):
+            continue
+        mine = [e for e in ink if sheet_checks._middle_in(e, view.box, 0.0)]
+        if not mine or not all(_on_outline(e, view.box) for e in mine):
+            continue
+        covered = _sections_cut_everything(data) if covered is None else covered
+        if not covered:
+            return out
+        text = ctx.say(
+            f"La vista {name} solo muestra su contorno y líneas ocultas, y los cortes de la hoja ({labels}) ya cortan todos los "
+            f"agujeros y rasgos de la pieza: no añade nada. Quítala (drawing action=remove_view, views=[{name}]) y deja sus cotas "
+            "en el corte; solo se queda si el ingeniero lo ordena con su razón (by=, reason=).",
+            f"The {name} view shows only its outline and hidden lines, and the sections of the sheet ({labels}) already cut every "
+            f"hole and feature of the part: it adds nothing. Drop it (drawing action=remove_view, views=[{name}]) and keep its "
+            "dimensions on the section; it stays only if the engineer orders it with his reason (by=, reason=).",
+        )
+        out.append(Finding("view_adds_nothing", "warning", text, (name,), key=name))
     return out
 
 
