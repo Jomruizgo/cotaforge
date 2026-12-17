@@ -312,6 +312,10 @@ DONE_LINES = (
     "manufacturer agent, and if he does not choose within drawing_review_wait_min (default 15) the manufacturer counts | "
     "fabricator: the manufacturer agent | engineer: the engineer, no time limit | own: you ask yourself (below) | "
     "none: nobody (the blocking findings of the CAD are not asked either).",
+    "BEFORE ANYBODY ELSE REVIEWS: you look at your own sheet. request_review is refused until you captured the whole sheet after its "
+    "last change (drawing(action=capture), read every image) and, when somebody outside reviews, until the obvious is fixed: the "
+    "title block, the size and place of every feature, the process, a view that adds nothing. The reviewer judges; it is never the "
+    "first to find what you could see.",
     "THE FLOW of engineer_or_fabricator. (1) drawing(action=request_review, sheet): records the time and tells you to ask "
     "the engineer ONE question: «¿Revisas tú la hoja X o la revisa el agente fabricante?». Ask it, tell him what he types is "
     "read within a minute (Esc: at once) and, in the same message, call drawing(action=wait_review, sheet): 1 min per call, "
