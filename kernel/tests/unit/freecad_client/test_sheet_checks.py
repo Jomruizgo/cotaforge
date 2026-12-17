@@ -306,6 +306,30 @@ def test_a_threaded_hole_no_view_sees_square_on_has_no_thread_representation() -
     assert found("thread_no_representation", run_review(ctx, {"type": "overall"})) == []
 
 
+def test_a_threaded_hole_a_section_cuts_lengthwise_needs_its_thread_lines_in_that_section() -> None:
+    section = {"type": "section", "id": "sec", "holes": "all", "view": "top"}
+    threaded = hole(0, 10.0, 10.0, 6.8, depth=12.0, through=False, thread=("M8", 8.0))
+    drawn = views_context([threaded])
+    drawn.add(sheet_thread.thread_entities(drawn))  # the arc in the top view: the view alone is represented
+    from .test_sheet_items import draw
+
+    draw(drawn, section)
+    assert found("thread_no_representation", run_review(drawn, {"type": "overall"})) == []
+    # the lines of the section taken away: the section shows the hole lengthwise and says nothing about its thread
+    bare = views_context([threaded])
+    bare.add(sheet_thread.thread_entities(bare))
+    draw(bare, section)
+    bare.sheet.entities[:] = [
+        e for e in bare.sheet.entities if not (isinstance(e, model.Line) and e.layer in (model.THREAD, model.THREAD_END))
+    ]
+    (finding,) = found("thread_no_representation", run_review(bare, {"type": "overall"}))
+    assert "A-A" in finding.message and finding.severity == "warning"
+    # a thread whose major diameter is not wider than the bore has no lines to draw: the section cannot show it
+    flush = views_context([hole(0, 10.0, 10.0, 8.0, depth=12.0, through=False, thread=("M8", 8.0))])
+    draw(flush, section)
+    assert found("thread_no_representation", run_review(flush, {"type": "overall"}))
+
+
 def test_a_thread_arc_the_engineer_drew_by_hand_on_the_page_is_a_representation() -> None:
     """TechDraw's *Cosmetic thread* command leaves a cosmetic arc concentric with the hole and wider than it: the check reads the
     page, so such an arc counts, and a circle of the hole's own size, one far too wide or one off the hole does not."""

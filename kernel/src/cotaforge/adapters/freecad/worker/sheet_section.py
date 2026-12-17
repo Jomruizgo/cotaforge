@@ -12,13 +12,14 @@ import math
 import sheet_centre
 from sheet_context import Context, HoleInfo, ItemError, Point, Vec3, ViewInfo, dot, hole_stacks, sub, unit
 from sheet_draw import linear_dimension
-from sheet_model import AXES, CENTRE_OVERSHOOT_MM, THREAD, Entity, Line
+from sheet_model import AXES, CENTRE_OVERSHOOT_MM, THREAD, THREAD_END, Entity, Line
 from sheet_thread import major_diameter
 from sheet_units import NativeDim, Ref2
 
 PLANE_TOL_MM = 0.05  # an axis lies in the cutting plane within this
 AXIS_REACH_MM = CENTRE_OVERSHOOT_MM  # a centre line goes this far beyond the ends of a bore or a boss
 PARALLEL_TOL = 1e-3
+THREAD_END_TOL_MM = 0.05  # a thread this near the end of its bore runs to it: nothing ends it
 AXIS_ON_PAGE = 0.99  # |component| of the axis on a page axis to call it horizontal or vertical
 
 
@@ -123,8 +124,10 @@ def _same_line(a: Line, b: Line) -> bool:
 
 def thread_lines(view: ViewInfo, hole: HoleInfo, size: str, depth: float | None) -> list[Entity]:
     """The ISO 6410 representation of a threaded bore cut lengthwise: the thin continuous line at the major diameter on
-    each side of the axis, as long as the thread (``depth``; the whole bore when ``None``). The hatching stops at the
-    bore (the minor diameter, the thick line), so these lines run inside the hatched wall."""
+    each side of the axis, as long as the thread (``depth``; the whole bore when ``None``), and, when the thread stops
+    short of the end of the bore, the thick line that ends it on each side, from the bore wall (the minor diameter) to the
+    major diameter. The hatching stops at the bore (the minor diameter, the thick line), so these lines run inside the
+    hatched wall: the end line is not drawn across the bore, which is empty there."""
     major = major_diameter(size)
     if major is None or major <= hole.diameter:
         return []
@@ -135,10 +138,17 @@ def thread_lines(view: ViewInfo, hole: HoleInfo, size: str, depth: float | None)
     a, b, u = got
     n = (-u[1], u[0])
     r = major / 2 * view.scale
-    return [
+    out: list[Entity] = [
         Line(a[0] + n[0] * s * r, a[1] + n[1] * s * r, b[0] + n[0] * s * r, b[1] + n[1] * s * r, THREAD)
         for s in (1.0, -1.0)
     ]
+    if length < hole.depth - THREAD_END_TOL_MM:  # the bore goes on past the thread: its end is marked
+        wall = hole.diameter / 2 * view.scale
+        out += [
+            Line(b[0] + n[0] * s * wall, b[1] + n[1] * s * wall, b[0] + n[0] * s * r, b[1] + n[1] * s * r, THREAD_END)
+            for s in (1.0, -1.0)
+        ]
+    return out
 
 
 def threads_cut(ctx: Context, view: ViewInfo, at: Vec3, normal: Vec3) -> tuple[list[Entity], int]:

@@ -802,6 +802,31 @@ def _hidden_features(data: Any) -> list[Any]:
     return [_finding("hidden_feature_no_section", "info", text, "holes")]
 
 
+def _sections_cutting(ctx: Any, hole: HoleInfo) -> list[tuple[str, Any]]:
+    """The sections of the sheet whose plane runs along ``hole``: ``(label, ViewInfo)``."""
+    found = []
+    for label, (at, normal) in ctx.extras.get("section_planes", {}).items():
+        view = ctx.extras.get("sections", {}).get(label)
+        if view is not None and sheet_section.in_plane(at, normal, hole.centre, hole.direction):
+            found.append((label, view))
+    return found
+
+
+def _thread_lines_drawn(view: Any, hole: HoleInfo, drawn: list[Line]) -> bool:
+    """Whether the thin lines of the thread of ``hole`` in the section ``view`` are among ``drawn`` (the sheet's own, or the
+    ones the sheet made and the engineer left)."""
+    size, depth = hole.thread  # type: ignore[misc]
+    wanted = [e for e in sheet_section.thread_lines(view, hole, size, depth) if e.layer == THREAD]
+    return bool(wanted) and all(
+        any(
+            (math.dist((w.x1, w.y1), (d.x1, d.y1)) < MARK_TOL_MM and math.dist((w.x2, w.y2), (d.x2, d.y2)) < MARK_TOL_MM)
+            or (math.dist((w.x1, w.y1), (d.x2, d.y2)) < MARK_TOL_MM and math.dist((w.x2, w.y2), (d.x1, d.y1)) < MARK_TOL_MM)
+            for d in drawn
+        )
+        for w in wanted
+    )
+
+
 def _threads(data: Any) -> list[Any]:
     """A threaded hole is drawn with its thread arc in the view that sees it as a circle: no view looks along it, no
     representation. The arc is the sheet's own (``thread_entities``) or one the page holds, whoever drew it: a cosmetic arc
@@ -829,6 +854,21 @@ def _threads(data: Any) -> list[Any]:
                 )
             )
         ]
+        cut = _sections_cutting(ctx, threaded)
+        if cut:  # a section shows it lengthwise: the thin lines at the major diameter must be there (ISO 6410)
+            drawn = [e for e in data.sheet.entities if isinstance(e, Line) and e.layer == THREAD]
+            missing = [label for label, view in cut if not _thread_lines_drawn(view, threaded, drawn)]
+            if missing:
+                name = " + ".join(sheet_review._label(h, ctx) for h in stack)
+                text = ctx.say(
+                    f"Agujero roscado {name} cortado a lo largo en la sección {', '.join(missing)} sin representación de "
+                    "rosca: faltan las líneas del diámetro mayor (y la de fin de rosca si no llega al fondo).",
+                    f"Threaded hole {name} cut lengthwise in section {', '.join(missing)} has no thread representation: "
+                    "the major-diameter lines (and the thread end line when it stops short of the bottom) are missing.",
+                )
+                out.append(_finding("thread_no_representation", "warning", text, hole_key(stack)))
+                continue
+            shown = shown or [v for _, v in cut]
         if not shown:
             name = " + ".join(sheet_review._label(h, ctx) for h in stack)
             text = ctx.say(
