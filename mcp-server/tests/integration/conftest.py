@@ -107,12 +107,14 @@ class Cad:
     async def __call__(self, tool: str, **arguments: Any) -> Reply:
         if tool == "drawing" and arguments.get("action") in ("create", "compose"):
             self.built = True
-        if (
-            self.looks
-            and tool == "export"
-            and arguments.get("action") in ("pdf", "dxf")
-            and arguments.get("face") is None
-            and arguments.get("flat") is None
+        if self.looks and (
+            (
+                tool == "export"
+                and arguments.get("action") in ("pdf", "dxf")
+                and arguments.get("face") is None
+                and arguments.get("flat") is None
+            )
+            or (tool == "drawing" and arguments.get("action") == "request_review")
         ):
             sheet = {"sheet": arguments["sheet"]} if arguments.get("sheet") else {}
             await self.session.call_tool("drawing", {"action": "capture", **sheet})

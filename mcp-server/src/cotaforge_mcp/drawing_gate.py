@@ -834,10 +834,64 @@ def _wait_instruction(sheet: str, minutes: int) -> str:
     )
 
 
+OUTSIDE_REVIEW = frozenset({"engineer", "fabricator", "engineer_or_fabricator"})
+"""The modes in which somebody other than the drafter is asked: they are not asked what the drafter can see by itself."""
+OBVIOUS_ROWS = frozenset({"req.title_block", "req.dimensions"})
+"""Rows of the table of requirements that are read off the sheet and the model with no judgement: the title block (material, scale,
+projection) and the size and place of every feature. An open one is the first thing a shop reader finds."""
+OBVIOUS_FINDINGS = frozenset({"view_adds_nothing", "view_duplicate", "feature_no_dimension", "feature_not_located"})
+"""Measured findings of the same kind that are not under a row: a view that adds nothing, a feature with no dimension."""
+PROCESS_NEED = "the process"
+
+
+def _obvious(session: Session, info: DrawingSheetInfo) -> list[str]:
+    """What is plainly open on the sheet and needs no judgement to see: one line each (the owner's rule: the drafter looks at its own
+    capture and fixes the obvious before it asks anybody to review). Only what the sheet's type asks for: an assembly has no
+    material of its own, and the findings of a rule that is for part sheets never hold an assembly (the catalog's ``applies``)."""
+    sheet_type = plan_context(session, info).sheet_type
+    unheld = (catalog.load().unheld_codes(sheet_type) if sheet_type else set()) | excluded_codes(session, info)  # undecided: judge nothing out
+    lines: list[str] = []
+    claimed: set[str] = set()
+    for row in sheet_requirements(session, info):
+        process = row.id == "req.quantity_process" and PROCESS_NEED in row.lacking
+        if row.closed or (row.id not in OBVIOUS_ROWS and not process):
+            continue
+        no_material = [n.en for n in row.row.needs if n.fact == "title_material" and sheet_type in sheet_context.NO_PROCESS]
+        what = [PROCESS_NEED] if process else [w for w in row.lacking if w not in no_material]
+        found = [
+            f for f in info.findings if f.code in row.row.codes and f.code not in unheld and f.blocking and not reqs.finding_closed(f)
+        ]
+        claimed.update(row.row.codes)
+        if not what and not found:
+            continue  # what it lacked was a field this kind of sheet does not carry
+        detail = "; ".join([*(f"lacking {w}" for w in what), *(f"{f.code}: {_short(f.message, 120)}" for f in found[:6])])
+        lines.append(f"{row.id} ({row.row.title[1]}): {detail or 'open'}")
+    for f in info.findings:
+        if f.code in OBVIOUS_FINDINGS and f.code not in claimed and f.code not in unheld and f.blocking and not reqs.finding_closed(f):
+            lines.append(f"{finding_id(f)}: {_short(f.message, 160)}")
+    return lines
+
+
+def _require_the_obvious(session: Session, info: DrawingSheetInfo) -> None:
+    lines = _obvious(session, info)
+    if not lines:
+        return
+    raise ToolError(
+        f"request_review refused: sheet {info.sheet} still has what a shop reader finds at first sight, and the reviewer must not "
+        "be the first to find it. Fix each point on the sheet (or close it the way drawing(action=review) says), capture the whole "
+        "sheet again and then ask:\n  - " + "\n  - ".join(lines),
+        code="sheet_not_ready_for_review",
+        field_name="sheet",
+        usage='drawing(action="review", sheet="<sheet>") lists them with their answers',
+        example=f'drawing(action="review", sheet="{info.sheet}") then drawing(action="request_review", sheet="{info.sheet}")',
+    )
+
+
 def request_review(session: Session, sheet: str | None) -> str:
     """Ask for the review the project's mode needs; in ``engineer_or_fabricator`` it records when the engineer was asked."""
     brief = _brief(session)
-    info = sheet_info(session, sheet)
+    mode = brief.drawing_review
+    info = sheet_info(session, sheet, review=mode in OUTSIDE_REVIEW)
     if info is None:
         raise ToolError(
             'the document has no drawing sheet: drawing(action="create") makes one',
@@ -845,7 +899,11 @@ def request_review(session: Session, sheet: str | None) -> str:
             field_name="sheet",
         )
     name = info.sheet
-    mode = brief.drawing_review
+    if mode in OUTSIDE_REVIEW:
+        info, _ = determine(session, info)  # what the harness is sure of is on the sheet before the capture that counts
+    drawing_look.require_before_review(session, info)  # in every mode: the drafter looks at its own sheet first
+    if mode in OUTSIDE_REVIEW:
+        _require_the_obvious(session, info)
     if mode in ("own", "none"):
         return f"drawing review mode is {mode}: nobody outside is asked. " + (
             "Answer the points of drawing(action=review)." if mode == "own" else "Nothing to review."

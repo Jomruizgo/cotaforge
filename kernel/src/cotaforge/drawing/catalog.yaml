@@ -81,6 +81,16 @@ rules:
     sources: [prompt, guide]
     checks: []
     weight: debt
+  - id: drawing.drafter_looks_first
+    step: review
+    text: >-
+      Before anybody else is asked to review a sheet, the drafter captures the whole sheet after its last change, reads it as
+      the shop would and fixes the obvious: an undimensioned feature, an empty title-block field, a view that adds nothing.
+      The reviewer judges with criterion; it is never the first to find what the drafter could see.
+    origin: owner
+    sources: [owner]
+    gate: "request_review refuses until a whole-sheet capture was taken after the last change (every review mode) and, when somebody outside the drafter reviews, until the title-block row, the size and place of every feature, the process and every view that adds nothing are fixed"
+    weight: gate
   - id: process.declared
     step: purpose
     text: >-
@@ -97,6 +107,8 @@ rules:
     applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       Every view shows something no other view shows. Only the isometric may carry no dimension.
+      A view whose visible lines are only its outline, with hidden lines that a section of the same sheet already cuts, shows
+      nothing a section does not show better: it goes and its dimensions stay on the section (owner, 2026-12-16).
     standard: ISO 128-30
     origin: owner
     sources: [prompt, guide, checks, memory_base]
@@ -319,6 +331,8 @@ rules:
     applies: {sheet_types: [part], not_sheet_types: [exploded, nesting]}
     text: >-
       Every hole, feature and radius carries its size and its position from a reference the sheet has, once.
+      Every pocket, slot, step, shoulder, keyway and thread carries its size and its location too, as a dimension, a callout or a
+      note; one the engineer dimensioned by hand on the page is covered (owner, 2026-12-16).
     standard: ISO 129-1
     origin: standard
     requirement: req.dimensions
@@ -691,6 +705,8 @@ rules:
     text: >-
       The title block carries the material and starting form, the scale and the projection symbol; a note that
       points at the title block finds its field filled.
+      On a part sheet none of them is left empty, and the process or route is on the sheet in a note (the template has no field
+      for it) (owner, 2026-12-16).
     standard: ISO 7200
     origin: standard
     requirement: req.title_block

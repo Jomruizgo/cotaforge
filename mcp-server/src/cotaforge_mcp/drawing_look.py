@@ -98,13 +98,7 @@ def require(session: Session, info: DrawingSheetInfo, action: str) -> None:
         return  # this CAD cannot capture a sheet: nothing to look at
     if seen(session, info.sheet, info.edits) is not None:
         return
-    last = session.sheet_looks.get(_key(session, info.sheet))
-    if last is None:
-        why = "this session has not captured it"
-    elif last.edits != info.edits:
-        why = f"the last capture was at edit {last.edits} and the sheet is now at edit {info.edits}"
-    else:
-        why = "the part changed after the last capture (the views were redrawn)"
+    why = _why_not_seen(session, info)
     raise ToolError(
         f"export {action} refused: nobody has looked at sheet {info.sheet} since its last change ({why}). The agent that drew "
         "it looks at it once, after its last change, before it leaves: capture it, read every image and what the capture "
@@ -114,6 +108,36 @@ def require(session: Session, info: DrawingSheetInfo, action: str) -> None:
         usage=f'drawing(action="capture", sheet="{info.sheet}")',
         example=f'drawing(action="capture", sheet="{info.sheet}") then export(action="{action}", sheet="{info.sheet}")',
     )
+
+
+def require_before_review(session: Session, info: DrawingSheetInfo) -> None:
+    """Refuse a request for review unless the drafter captured the whole sheet since its last change: it looks at its own
+    sheet and fixes the obvious first, so the reviewer judges with criterion and is not the first to find a dimension that is
+    missing or an empty title-block field."""
+    if "capture_drawing" not in session.capabilities.tools:
+        return
+    if seen(session, info.sheet, info.edits) is not None:
+        return
+    why = _why_not_seen(session, info)
+    raise ToolError(
+        f"request_review refused: the drafter has not looked at sheet {info.sheet} since its last change ({why}). Before "
+        "somebody else reviews it: capture the whole sheet, read it as the shop that has to make the part would (what is "
+        "missing, what is empty, what repeats), fix what is obvious, capture again if you changed it, and then ask again. "
+        "The reviewer must not be the first to find the obvious.",
+        code="sheet_not_looked_at",
+        field_name="sheet",
+        usage=f'drawing(action="capture", sheet="{info.sheet}")',
+        example=f'drawing(action="capture", sheet="{info.sheet}") then drawing(action="request_review", sheet="{info.sheet}")',
+    )
+
+
+def _why_not_seen(session: Session, info: DrawingSheetInfo) -> str:
+    last = session.sheet_looks.get(_key(session, info.sheet))
+    if last is None:
+        return "this session has not captured it"
+    if last.edits != info.edits:
+        return f"the last capture was at edit {last.edits} and the sheet is now at edit {info.edits}"
+    return "the part changed after the last capture (the views were redrawn)"
 
 
 # --- the reply of a capture ---------------------------------------------------------------------------------------------

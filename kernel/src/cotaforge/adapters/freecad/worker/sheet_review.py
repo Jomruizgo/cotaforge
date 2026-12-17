@@ -14,6 +14,7 @@ defines, a geometric tolerance written as the text of a note instead of a frame,
 the frame).
 """
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -623,6 +624,59 @@ def _touching(ctx: Context, feature: FeatureInfo, ref: dict[str, Any]) -> bool:
     return bool(ctx.geometry.faces_at(tuple(ref["at"]), feature.faces))  # type: ignore[arg-type]
 
 
+HAND_TOLERANCE_MM = 0.3
+"""How close (page mm) a point a hand dimension stands on must be to a point of the feature in that view to be the same."""
+HAND_LINEAR = ("Distance", "DistanceX", "DistanceY")
+"""The hand dimensions that measure between two ends: both ends on the feature are its size, one end is a place."""
+
+
+def _anchors(ctx: Context, feature: FeatureInfo, view: Any) -> list[tuple[float, float]]:
+    """The page points that stand for a feature in ``view``: the ends of its straight edges and the centres of its circular ones,
+    and the corners of the outline of each face it made (an edge a later fillet consumed is no longer there, its face is)."""
+    points: list[tuple[float, float]] = []
+    for edge_id in feature.edges:
+        try:
+            edge = ctx.geometry.edge(edge_id)
+        except ItemError:
+            continue
+        points += [view.project(p) for p in (edge.start, edge.end, edge.centre) if p is not None]
+    for face_id in feature.faces:
+        try:
+            loops = ctx.geometry.face_outline(face_id, view.centre, view.xdir, view.direction)
+        except ItemError:
+            continue
+        points += [(view.x + p[0] * view.scale, view.y + p[1] * view.scale) for loop in loops for p in loop]
+    return points
+
+
+def _hand_dimensions(ctx: Context, feature: FeatureInfo) -> tuple[list[str], list[str]]:
+    """The dimensions the engineer put on the page by hand that stand on the geometry of the feature, as ``(size, place)``: the
+    ones that measure it (both ends of a distance, a diameter, a radius, an angle) and the ones that only start from it. A hand
+    dimension counts only if a point it references is a point of the feature in its view (like ``_touching`` for the ones of the
+    sheet); an overall length of the plate or a balloon never covers a feature the engineer did not dimension."""
+    size: list[str] = []
+    place: list[str] = []
+    anchors: dict[str, list[tuple[float, float]]] = {}
+    for number, hand in enumerate(ctx.extras.get("hand_dims", []), start=1):
+        name = str(hand.get("view"))
+        view = ctx.views.get(name)
+        if view is None:
+            continue
+        if name not in anchors:
+            anchors[name] = _anchors(ctx, feature, view)
+        touching = [
+            any(math.dist(point, anchor) <= HAND_TOLERANCE_MM for point in end for anchor in anchors[name])
+            for end in hand.get("ends", [])
+        ]
+        if not any(touching):
+            continue
+        if hand.get("type") in HAND_LINEAR and len(touching) >= 2 and not all(touching):  # noqa: PLR2004 - two ends
+            place.append(f"hand:{number}")
+        else:
+            size.append(f"hand:{number}")
+    return size, place
+
+
 def _feature_dimensions(data: ReviewInput) -> list[Finding]:
     ctx = data.ctx
     out: list[Finding] = []
@@ -632,8 +686,7 @@ def _feature_dimensions(data: ReviewInput) -> list[Finding]:
             continue
         if feature.kind == "cut" and _hole_like(ctx, feature):
             continue
-        size: list[str] = []
-        place: list[str] = []
+        size, place = _hand_dimensions(ctx, feature)
         for spec in dims:
             kind = spec.get("kind")
             if kind in ("radius", "chamfer", "diameter"):

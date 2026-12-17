@@ -104,6 +104,23 @@ class Catalog(BaseModel):
                 by_code.setdefault(c, []).append(r)
         return {c for c, rules in by_code.items() if all(sheet_type in r.applies.not_sheet_types for r in rules)}
 
+    def unheld_codes(self, sheet_type: str) -> set[str]:
+        """The review findings no rule holds on a sheet of ``sheet_type``: every rule that names the code is for other
+        sheet types (``sheet_types``) or excludes this one (``not_sheet_types``)."""
+        by_code: dict[str, list[Rule]] = {}
+        for r in self.rules:
+            for c in r.checks:
+                by_code.setdefault(c, []).append(r)
+        return {
+            c
+            for c, rules in by_code.items()
+            if not any(
+                (not r.applies.sheet_types or sheet_type in r.applies.sheet_types)
+                and sheet_type not in r.applies.not_sheet_types
+                for r in rules
+            )
+        }
+
     def codes(self) -> set[str]:
         """Every review finding code some rule names."""
         return {c for r in self.rules for c in r.checks}
