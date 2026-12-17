@@ -136,3 +136,149 @@ assembly:
     - hidden lines to show an inner part
     - a view with no balloon and no assembly dimension
     - weld symbols or an exploded view (other types of sheet)
+
+welded:
+  title: welded construction drawing
+  reader: the welder or fitter-welder at the jig, and the weld inspector
+  steps:
+    purpose: |
+      The welder already has the bodies, cut or made from their own sheets. He needs to know which body goes where on
+      which, how it is held, which weld joins each pair, in what order if the order matters, and what is machined once
+      it is welded. The sheet does not say how a body is cut or machined before welding.
+      Read the Process and Welds sections of the intent file: the welding process, the filler, the quality level, any
+      preheat or post-weld treatment, and whether the weldment is straightened or machined afterwards. What the file
+      does not say is a question to the designer. Say to yourself in one line who holds this sheet and what he
+      measures with. Several welders or a separate machining shop after welding: each looks only for his own stage.
+    views: |
+      Choose the views by the joints, not by the outline: every joint is seen where the welder reaches it, and every
+      body of the list is seen in at least one view. A joint whose preparation or throat cannot be read from outside
+      (a groove, a full-penetration weld, a weld inside a box) earns a section or a detail.
+      What is machined after welding is drawn here, in a view where it is seen in full; this is its only sheet.
+    references: |
+      Take the references from the intent file: the face or faces the weldment lies on in the jig, the body the others
+      are placed on, and the faces or holes machined after welding that the rest is counted from. If the intent file
+      does not say which body is the base, ask the designer with your proposal; do not pick one by size.
+    dimensions: |
+      Few dimensions, each something the welder sets in the jig or the inspector checks, in this order:
+      1. where each body stands on the base or on the others (the dimension that places it, from the references);
+      2. the functional dimensions between bodies that the intent file declares;
+      3. what is machined after welding, fully dimensioned as on a part sheet, with the allowance it leaves;
+      4. the overall size.
+      The weld itself is given by its symbol, not by a dimension. A joint that has no symbol in the CAD is a note.
+    tolerances: |
+      The class of the construction (general tolerances of the weldment) is the designer's: from the intent file or
+      asked, never your own choice. Only two things carry a tolerance of their own here: what the welder must hold in
+      the jig, and what is machined after welding. Distortion that is expected goes in a note with what is done about
+      it, not in a tolerance.
+    notes: |
+      The parts list is the cut list: one row per body with its designation (profile or plate, length or size,
+      material), so the saw or the laser can cut from the list alone, and one balloon per position. The welding note
+      names the process, the filler, the quality level and the sequence when it matters; preheat, post-weld
+      treatment, straightening and the surface finish after welding each have an explicit "none" answer. A blank is
+      never the answer.
+    deliverables: |
+      The PDF of the sheet. No cut DXF: the outline of each plate body is on the sheet of that body. If the weldment
+      does not fit one sheet legibly, take a larger paper. Line weights come set by the harness; do not change them.
+    review: |
+      Before asking for the review, stand at the jig with the bodies on the bench and nothing else. Can you find every
+      body of the list in a view and tell which way round it goes? For every joint: which weld, how big, which sides,
+      how long? Is there a body you could place two ways? Do you know what to hold while you weld, and what is left
+      to machine after? Is there a dimension you could only use to cut a body? Remove it.
+  never:
+    - how a body is cut, machined or bent before welding
+    - the form dimensions of a body that has a sheet of its own (only the ones that place it)
+    - an exploded view or a nesting layout (other types of sheet)
+    - a joint with neither symbol nor note
+    - a machined feature drawn as finished if it is machined before welding
+
+exploded:
+  title: exploded assembly drawing
+  reader: the fitter, and whoever orders or replaces parts (spares, maintenance)
+  steps:
+    purpose: |
+      This sheet shows which parts there are, how they separate and in what order they go together. It is the picture
+      next to the assembly sheet, not a replacement for it: how tight, how much, what to measure stays on the assembly
+      sheet. Find in the intent file who reads it (the fitter, the maintenance crew, the buyer of spares); if it does
+      not say, ask. Find the assembly sheet it goes with, and name it in the answer.
+    views: |
+      One main view, normally an isometric, with every part moved along the direction in which it is mounted. Decide
+      the directions before you place anything: one main assembly axis, and for each part off that axis its own. A
+      part that comes from another direction is moved along that direction, never sideways for convenience.
+      Parts that stay together in a subassembly move as a block, and the subassembly gets its own exploded detail
+      when its parts are not all visible. Separate the parts only as far as no part hides another and the trace lines
+      are readable; no further. A part that no view shows needs another view, never a hidden line.
+    references: |
+      The references of an exploded view are the mounting directions, not faces to count from. Take them from the
+      mating faces and the joints of the intent file. A part whose direction the file does not give is a question to
+      the designer, with your proposal.
+    dimensions: |
+      None by default. The dimensions are on the assembly sheet and on the sheets of the parts. If the engineer asks
+      for one (for example the overall size of the unit), give it the same way as on an assembly sheet.
+    tolerances: |
+      None. A fit or a tolerance here would be a second statement of what is on the sheets of the parts and the
+      assembly.
+    notes: |
+      The balloons and the parts list are the content of the sheet: each position once, on the view where the part is
+      clearest. Beside the position and the designation the list gives the quantity of each, so the fitter and the
+      buyer of spares read the same row. A commercial part carries its standard designation or supplier reference. The
+      notes name the assembly sheet this one goes with and the order in which the parts go together if the explosion
+      alone does not show it.
+    deliverables: |
+      The PDF of the sheet. Where the CAD has its own exploded view, the sheet uses it, so the engineer can change the
+      distances afterwards without AI. No cut DXF. Line weights come set by the harness; do not change them.
+    review: |
+      Before asking for the review, take the sheet to the bench with the parts in a box. Can you find every part of
+      the list in the picture, and tell where it goes and from which side? Is there a trace line you cannot follow to
+      its seat? Is there a part you could mistake for another? Would you know the order from the picture alone?
+      Is there a dimension, a tolerance or a tightening value? Remove it.
+  never:
+    - dimensions, tolerances or fits (on the assembly and the part sheets)
+    - tightening values, thread locker, sealant or any instruction of the assembly sheet
+    - the material or the finish of the parts
+    - hidden lines to show a part under another
+    - a section of the assembly or weld symbols (other types of sheet)
+
+nesting:
+  title: nesting layout for cutting
+  reader: the cutting shop (the CAM programmer and the operator), and whoever quotes the job
+  steps:
+    purpose: |
+      The sheet goes to the cutting shop, who cuts from the DXF, and it is also used to quote: sheets, weights, cut
+      length and pierces. It is made per material and per thickness, because one layout cuts from one kind of plate.
+      Read the intent file: the cutting process (laser, plasma, waterjet, oxy-fuel), the material and thickness, and
+      the quantity of each part. The process sets the kerf and the pierces; what is missing is a question to the
+      designer. A part of another material or thickness goes in another layout.
+    views: |
+      One view per stock sheet, to the sheet outline, with the parts as arranged and each one numbered. No isometric
+      and no view of a part. All the sheets of the job at the same scale, and large: the scale must be unmistakable.
+      The layout comes from the engineer's arrangement, the parts placed on the format as an assembly. Do not
+      rearrange it: if fewer sheets or a better remnant are possible, say so to the engineer, with your proposal, and
+      he moves the parts. The remnant is visible in the view.
+    references: |
+      The reference of a layout is the corner of the sheet the machine zeroes on, and the rolling or grain direction
+      if the part depends on it. Take them from the intent file or ask; do not assume either.
+    dimensions: |
+      Only what the cutting shop and the estimator use: the format of each stock sheet, the usable remnant, and the
+      margin to the sheet edge and the spacing between parts when the intent file declares them. Part forms are not
+      dimensioned: they are in the DXF and on the sheet of each part. The spacing and the margin are the engineer's;
+      a value the file does not give is asked.
+    tolerances: |
+      None per part. The cut quality, if the job asks for one, is the designer's and goes in a note, never your own.
+    notes: |
+      A table per stock format: how many sheets, and in each its weight, utilisation, cut length and pierce count,
+      read from the CAD and the DXF, never estimated by you. A parts list with the position, the part name and the
+      quantity cut. Notes: material and thickness, cutting process, and the stock format.
+    deliverables: |
+      The PDF of the sheet and, for every stock sheet, its 1:1 DXF: closed contours, nothing else on the cut layer.
+      Say plainly in the note that the cutter works from the DXF and never measures the PDF. Line weights come set by
+      the harness; do not change them.
+    review: |
+      Before asking for the review, read the sheet twice. As the operator: do you know which plate to load, which
+      DXF to cut and in which order the parts are numbered? As the estimator: can you price the job from the tables
+      alone, sheets, kilograms, cut length and pierces? Does every part of the intent file's order appear, in the
+      right quantity? Is there a dimension or a view you did not need? Remove it.
+  never:
+    - the form dimensions or tolerances of a part (they are on its own sheet and in the DXF)
+    - an isometric or a view of one part
+    - a stock format the engineer did not choose
+    - a number estimated by eye (sheets, weights, cut length and pierces come from the CAD)

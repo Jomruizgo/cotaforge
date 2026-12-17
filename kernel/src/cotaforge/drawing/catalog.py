@@ -28,6 +28,8 @@ class Applies(BaseModel):
     sheet_types: tuple[str, ...] = ()
     processes: tuple[str, ...] = ()
     features: tuple[str, ...] = ()
+    not_sheet_types: tuple[str, ...] = ()
+    """The sheet types whose method excludes the rule: it is never served there and its findings never hold the export."""
 
 
 class Rule(BaseModel):
@@ -80,6 +82,7 @@ class Catalog(BaseModel):
                 raise ValueError(f"{r.id}: unknown step {r.step!r}")
             for value, known, what in (
                 (r.applies.sheet_types, self.sheet_types, "sheet type"),
+                (r.applies.not_sheet_types, self.sheet_types, "sheet type"),
                 (r.applies.processes, self.processes, "process"),
                 (r.applies.features, self.features, "feature"),
             ):
@@ -91,6 +94,15 @@ class Catalog(BaseModel):
     def debt(self) -> tuple[Rule, ...]:
         """The rules no check holds yet."""
         return tuple(r for r in self.rules if r.weight == "debt")
+
+    def excluded_codes(self, sheet_type: str) -> set[str]:
+        """The review findings no rule holds on a sheet of ``sheet_type``: every rule that names the code excludes the type
+        (a code another rule keeps for the type stays)."""
+        by_code: dict[str, list[Rule]] = {}
+        for r in self.rules:
+            for c in r.checks:
+                by_code.setdefault(c, []).append(r)
+        return {c for c, rules in by_code.items() if all(sheet_type in r.applies.not_sheet_types for r in rules)}
 
     def codes(self) -> set[str]:
         """Every review finding code some rule names."""

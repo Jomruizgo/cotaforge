@@ -363,3 +363,60 @@ def test_in_one_order_the_plan_keeps_its_decisions_and_adds_the_sequence_and_com
     assert "decisions it needs" in text and "work sequence of sheet Drawing" in text
     assert text.index("decisions it needs") < text.index("STEP 1 WHAT IT IS FOR")
     assert text.splitlines()[-1].startswith("step ")
+
+
+def test_the_type_of_the_sheet_is_a_design_fact_the_engineer_orders_and_a_bare_does_not_apply_never_closes_it(settings: Settings) -> None:
+    choose_steps(settings)
+    call, fake = shaft_session(settings)
+    call.ok("drawing", action="create")
+    fake.facts = {**fake.facts, "weldment": 1, "exploded_views": 1}  # the model shows two special types: nobody decides it here
+    assert "? plan.type " in call.ok("drawing", action="plan")
+    for text in ("applies: lo que a mí me parece", "no aplica: la pieza no lo necesita"):
+        refused = call.err("drawing", action="answer", id="plan.type", text=text)
+        assert "design fact" in refused and "which type of sheet it is" in refused and "by=<his name>" in refused
+    assert not fake.drawings["Drawing"].get("answers")
+    # even ordered, "does not apply" names no type: the question stays
+    call.ok("drawing", action="answer", id="plan.type", text="no aplica: la pieza no lo necesita", by="Ana", reason=call.says("la pieza no lo necesita"))
+    assert "? plan.type " in call.ok("drawing", action="plan")
+    call.ok("drawing", action="answer", id="plan.type", text="applies: plano soldado de la estructura, dicho por el ingeniero", by="Ana", reason=call.says("plano soldado de la estructura"))
+    after = call.ok("drawing", action="plan")
+    assert "? plan.type " not in after and "sheet type: welded" in after
+
+
+def test_a_finding_of_a_rule_the_type_excludes_does_not_hold_the_export_of_that_sheet(settings: Settings) -> None:
+    from cotaforge.contract import DrawingSheetInfo
+
+    choose_steps(settings)
+    with_intent(settings, "# Hoja\n\n## Tipo de plano\n- Nesting layout\n")
+    call, fake = shaft_session(settings)
+    call.ok("drawing", action="create")
+    fake.facts = {"sheet": 1, "assembly": 1}
+    info = DrawingSheetInfo(
+        sheet="Drawing", template="A3", language="es", page_mm=(420.0, 297.0), scale=1.0,
+        facts=fake.facts, findings=(finding("no_isometric", "Sin isométrica"), finding("page_test_marker", "Marca de prueba")),
+    )
+    held = [f.code for f in drawing_gate.missing(call.session, info).findings]
+    assert held == ["page_test_marker"]  # the isometric is not a rule of a nesting layout; the test marker is
+    with_intent(settings, "# Hoja\n\n## Función\n- Una placa.\n")  # the type is no longer declared: a part
+    plain = info.model_copy(update={"facts": {"sheet": 1, "part": 1}})
+    assert [f.code for f in drawing_gate.missing(call.session, plain).findings] == ["no_isometric", "page_test_marker"]
+
+
+def test_the_review_does_not_call_blocking_or_count_a_finding_the_sheet_type_excludes(settings: Settings) -> None:
+    from cotaforge.contract import DrawingSheetInfo
+
+    choose_steps(settings)
+    with_intent(settings, "# Hoja\n\n## Tipo de plano\n- Nesting layout\n")
+    call, fake = shaft_session(settings)
+    call.ok("drawing", action="create")
+    info = DrawingSheetInfo(
+        sheet="Drawing", template="A3", language="es", page_mm=(420.0, 297.0), scale=1.0, facts={"sheet": 1, "assembly": 1},
+        findings=(finding("no_isometric", "Sin isométrica"), finding("page_test_marker", "Marca de prueba")),
+    )
+    text = "\n".join(drawing_gate.review_lines(call.session, info))
+    assert "1 block(s) the export" in text
+    assert "BLOCKS EXPORT page_test_marker" in text
+    assert "warning (does not block export) no_isometric" in text and "BLOCKS EXPORT no_isometric" not in text
+    with_intent(settings, "# Hoja\n\n## Función\n- Una placa.\n")  # a part again: the isometric holds
+    part = info.model_copy(update={"facts": {"sheet": 1, "part": 1}})
+    assert "2 block(s) the export" in "\n".join(drawing_gate.review_lines(call.session, part))

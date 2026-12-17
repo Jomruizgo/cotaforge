@@ -2,6 +2,7 @@
 """The sheet context and the per-step plan: what this drawing is, which catalog rules apply to it at each step and
 what the page still lacks. Whatever cannot be decided is a question, never a guess."""
 
+import pytest
 from cotaforge.drawing import catalog, context, plan
 
 SHAFT_FACTS = {"sheet": 1, "part": 1, "turned": 1, "keyways": 1, "thread_features": 1, "chamfers": 2, "bosses": 4}
@@ -116,7 +117,7 @@ def test_a_thread_is_not_a_wire_cut_but_cutting_by_wire_is() -> None:
 
 
 def test_the_design_facts_of_the_plan_are_named() -> None:
-    assert set(context.DESIGN_KEYS) == {"process", "fits", "relations"} and set(context.DESIGN_KEYS) <= set(context.QUESTION_KEYS)
+    assert set(context.DESIGN_KEYS) == {"type", "process", "fits", "relations"} and set(context.DESIGN_KEYS) <= set(context.QUESTION_KEYS)
 
 
 # --- the plan ---------------------------------------------------------------------------------------------------------
@@ -242,3 +243,151 @@ def test_every_sheet_type_method_names_only_steps_of_the_sequence() -> None:
     keys = {key for key, _ in plan.SEQUENCE}
     for name, method in plan.sheet_types().items():
         assert name in catalog.load().sheet_types and set(method.steps) == keys, name
+    assert set(plan.sheet_types()) == set(catalog.load().sheet_types)  # every type of the catalog has its method
+
+
+# --- the types of sheet that are not a plain part or assembly ---------------------------------------------------------------
+
+WELDED_FACTS = {"sheet": 1, "part": 1, "weldment": 1, "quantity_on_sheet": 1}
+STOCK_ASSEMBLY_FACTS = {"sheet": 1, "assembly": 1, "stock_format": 1}
+PART_FACTS = {"sheet": 1, "part": 1, "quantity_on_sheet": 1}
+
+
+def asks_type(found: context.SheetContext) -> bool:
+    return any(q.key == "type" for q in found.questions)
+
+
+def test_the_model_or_the_declared_type_make_a_welded_sheet_never_the_symbols_drawn() -> None:
+    assert context.build(WELDED_FACTS, {}).sheet_type == "welded"
+    declared = context.build(ASSEMBLY_FACTS, {"type": "Plano de conjunto soldado"})
+    assert declared.sheet_type == "welded" and "weld_joint" in declared.features and "welding" in declared.processes
+    assert context.build(PART_FACTS, {"process": "Corte por láser y luego soldado"}).sheet_type == "part"  # the part's own route
+    # weld_items counts the symbols on the sheet: adding one never changes the type of a part or an assembly sheet
+    assert context.build({**PART_FACTS, "weld_items": 1}, {}).sheet_type == "part"
+    assert context.build({**ASSEMBLY_FACTS, "weld_items": 2}, {}).sheet_type == "assembly"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "A3, vista explosionada del conjunto",
+        "Plano de despiece",
+        "Exploded assembly drawing",
+    ],
+)
+def test_an_exploded_view_asked_for_in_the_sheet_or_type_section_makes_an_exploded_sheet(words: str) -> None:
+    assert context.build(ASSEMBLY_FACTS, {"sheet": words}).sheet_type == "exploded"
+    assert context.build(ASSEMBLY_FACTS, {"type": words}).sheet_type == "exploded"
+    assert context.build({**ASSEMBLY_FACTS, "exploded_views": 1}, {}).sheet_type == "exploded"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "A3, sin vista explosionada",
+        "No se requiere una vista explosionada",
+        "no hace falta vista explosionada",
+        "exploded view out of scope",
+        "an exploded view is not needed",
+        "A3. Vista explosionada: no",
+    ],
+)
+def test_a_denial_anywhere_in_the_clause_asks_for_nothing(words: str) -> None:
+    for section in ("sheet", "type"):
+        found = context.build(ASSEMBLY_FACTS, {section: words})
+        assert found.sheet_type == "assembly" and not asks_type(found), (section, words)
+
+
+def test_a_hedge_is_a_question_never_a_guess() -> None:
+    for words in ("quizá una vista explosionada", "maybe an exploded view", "vista explosionada si hace falta"):
+        found = context.build(ASSEMBLY_FACTS, {"sheet": words})
+        assert found.sheet_type == "" and asks_type(found), words
+
+
+@pytest.mark.parametrize(
+    ("facts", "words"),
+    [
+        (ASSEMBLY_FACTS, "Plano de fabricación del conjunto"),
+        (PART_FACTS, "Pieza del conjunto 12"),
+        (PART_FACTS, "Part of the gearbox assembly"),
+    ],
+)
+def test_part_and_assembly_words_never_override_or_conflict_with_what_the_cad_measured(facts: dict[str, int], words: str) -> None:
+    found = context.build(facts, {"type": words})
+    assert found.sheet_type == ("assembly" if facts.get("assembly") else "part") and not asks_type(found)
+
+
+def test_a_nesting_is_declared_as_a_layout_or_an_assembly_on_a_stock_format_never_a_part_cut_by_nesting() -> None:
+    assert context.build(ASSEMBLY_FACTS, {"type": "Distribución de corte (nesting)"}).sheet_type == "nesting"
+    assert context.build(ASSEMBLY_FACTS, {"type": "Nesting layout"}).sheet_type == "nesting"
+    assert context.build(ASSEMBLY_FACTS, {"type": "Nesting"}).sheet_type == "nesting"
+    assert context.build(STOCK_ASSEMBLY_FACTS, {}).sheet_type == "nesting"
+    assert context.build({"sheet": 1, "part": 1, "stock_format": 1}, {}).sheet_type == "part"  # a part is not a layout of parts
+    for facts in (PART_FACTS, ASSEMBLY_FACTS):
+        found = context.build(facts, {"type": "Pieza para nesting"})
+        assert found.sheet_type != "nesting" and not asks_type(found)
+
+
+def test_two_special_types_or_welding_on_an_assembly_stay_a_question_never_a_guess() -> None:
+    both = context.build({**WELDED_FACTS, "exploded_views": 1}, {})
+    assert both.sheet_type == "" and [q.id for q in both.questions if q.key == "type"] == ["plan.type"]
+    ambiguous = context.build(ASSEMBLY_FACTS, {"process": "Unión de las piezas por soldadura MIG"})
+    assert ambiguous.sheet_type == "assembly" and asks_type(ambiguous)
+    settled = context.build(ASSEMBLY_FACTS, {"process": "Unión de las piezas por soldadura MIG", "type": "conjunto soldado"})
+    assert settled.sheet_type == "welded" and not asks_type(settled)
+    assert [q.key for q in context.build({}, {}).questions if q.key == "type"] == ["type"]  # the CAD silent: asked
+
+
+def test_the_type_answer_of_the_plan_settles_what_the_model_shows() -> None:
+    both = {**WELDED_FACTS, "exploded_views": 1}
+    assert asks_type(context.build(both, {}))
+    assert context.build(both, {"type": "plano soldado"}).sheet_type == "welded"  # the answer the sheet keeps (sections["type"])
+
+
+def test_an_exploded_and_a_nesting_sheet_ask_for_what_they_use() -> None:
+    exploded = context.build({"sheet": 1, "assembly": 1, "exploded_views": 1}, {})
+    assert {q.key for q in exploded.questions} == {"quantity"}  # no process, material, datums, relations or fits to ask
+    nesting = context.build(STOCK_ASSEMBLY_FACTS, {})
+    assert {q.key for q in nesting.questions} == {"process", "material", "quantity"}  # the cut and the plate are its content
+
+
+def test_a_welded_sheet_is_served_its_own_method_and_the_weld_rules() -> None:
+    made = plan.build(context.build(WELDED_FACTS, {"process": "Soldadura MAG", "datums": "cara de apoyo en el útil"}), catalog.load())
+    assert made.method is not None and "welder" in made.method.reader
+    assert "cut list" in step(made, "notes").method and "stand at the jig" in step(made, "review").method
+    assert {"welded.weld_symbols", "welded.no_form_of_detailed_parts"} <= ids(step(made, "dimensions"))
+    assert "deliverables.cut_dxf" not in ids(step(made, "deliverables"))  # its method: no cut DXF
+    assert "this welded sheet never carries" in "\n".join(plan.render(made, step=4))
+
+
+def test_an_exploded_sheet_is_served_its_own_method_and_no_dimension_or_tolerance_rule() -> None:
+    made = plan.build(context.build({**ASSEMBLY_FACTS, "exploded_views": 1}, {"quantity": "1"}), catalog.load())
+    assert made.method is not None and "spares" in made.method.reader
+    assert "mounting directions" in step(made, "references").method
+    every = set().union(*(ids(s) for s in made.steps))
+    assert "assembly.parts_list_and_balloons" in ids(step(made, "notes"))
+    assert not {"section.solid_parts_not_cut", "section.bearing_simplified", "welded.no_form_of_detailed_parts"} & every
+    assert not {r for r in every if r.startswith("dimensions.")} and not {"tolerances.general", "references.functional_datums", "deliverables.cut_dxf", "views.each_view_shows_its_own"} & every
+    assert "this exploded sheet never carries" in "\n".join(plan.render(made, step=4))
+
+
+def test_a_nesting_sheet_is_served_its_own_method_and_its_rules_and_none_that_its_method_excludes() -> None:
+    made = plan.build(context.build(STOCK_ASSEMBLY_FACTS, {"process": "Corte láser", "material": "Acero A36 6 mm", "quantity": "20"}), catalog.load())
+    assert made.method is not None and "cutting shop" in made.method.reader
+    assert "nesting.stock_formats" in ids(step(made, "views"))
+    assert {"nesting.scale_and_layout_dxf", "deliverables.nesting_remnant"} <= ids(step(made, "deliverables"))
+    assert "1:1 DXF" in step(made, "deliverables").method and "Do not rearrange" in " ".join(step(made, "views").method.split())
+    assert "this nesting sheet never carries" in "\n".join(plan.render(made, step=4))
+    every = set().union(*(ids(s) for s in made.steps))
+    assert not {"views.isometric", "views.each_view_shows_its_own", "references.functional_datums", "dimensions.size_and_position", "dimensions.for_the_instrument", "tolerances.general", "deliverables.cut_dxf", "keyway.dimensioned"} & every
+
+
+def test_a_check_no_rule_of_the_type_holds_never_holds_the_export_there() -> None:
+    cat = catalog.load()
+    assert {"no_isometric", "hole_no_reference", "view_adds_nothing"} <= cat.excluded_codes("nesting")
+    assert {"hole_no_reference", "dimension_off_part", "measurement_unstated"} <= cat.excluded_codes("exploded")
+    assert "no_isometric" not in cat.excluded_codes("part") and "no_isometric" not in cat.excluded_codes("exploded")
+    assert cat.excluded_codes("") == set()
+    # a finding the page raises for an excluded rule stays out of the open ones of the plan
+    made = plan.build(context.build(STOCK_ASSEMBLY_FACTS, {"process": "Corte láser"}), cat, open_codes={"no_isometric": 1})
+    assert not [s for s in made.steps if any(r.holds for r in s.rules)]

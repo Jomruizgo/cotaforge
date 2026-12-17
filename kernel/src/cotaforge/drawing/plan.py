@@ -145,6 +145,7 @@ def applies(rule: Rule, context: SheetContext) -> bool:
     scope = rule.applies
     return (
         (not scope.sheet_types or context.sheet_type in scope.sheet_types)
+        and context.sheet_type not in scope.not_sheet_types
         and (not scope.processes or bool(set(scope.processes) & set(context.processes)))
         and (not scope.features or bool(set(scope.features) & set(context.features)))
     )

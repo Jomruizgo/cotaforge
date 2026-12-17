@@ -688,7 +688,8 @@ def _report(session: Session, sheet: str, items: list[dict[str, Any]], derived: 
     info = survey.info
     mine = {i["id"] for i in items} | {d["id"] for d in derived}
     broken = [i for i in info.items if i.id in mine and i.status in ("error", "refused")]
-    blocking = [f for f in info.findings if f.blocking and not reqs.finding_closed(f)]
+    excluded = drawing_gate.excluded_codes(session, info)
+    blocking = [f for f in info.findings if f.blocking and f.code not in excluded and not reqs.finding_closed(f)]
     lines = [
         f"composed sheet {info.sheet}: {info.template} at {_ratio(info.scale)}, {len(info.items)} items "
         f"({len(items)} from your decisions, {len(derived)} derived by the harness)"
