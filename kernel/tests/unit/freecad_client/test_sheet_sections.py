@@ -121,6 +121,39 @@ def test_a_threaded_bore_is_dimensioned_at_its_major_diameter_with_the_thread_li
     assert abs(xs[-1] - xs[0] - 8.0) < 1e-6, xs  # the dimension spans the thread's 8 mm, not the 6.8 tap drill
 
 
+def test_a_thread_that_stops_short_of_the_bottom_is_ended_by_a_thick_line_from_the_wall_to_the_major_diameter() -> None:
+    """ISO 6410, internal thread in section: thin line at the major diameter, thick end line where the thread stops. The end line
+    runs on each side of the bore between the wall (minor diameter) and the thin line, never across the empty bore."""
+    ctx = views_context([hole(0, 10, 10, diameter=6.8, depth=12.0, through=False, thread=("M8", 8.0))])
+    draw(ctx, SECTION)
+    ends = [e for e in ctx.sheet.of_layer(model.THREAD_END) if isinstance(e, model.Line)]
+    thin = [e for e in ctx.sheet.of_layer(model.THREAD) if isinstance(e, model.Line)]
+    assert len(ends) == 2 and len(thin) == 2
+    assert all(abs(e.y1 - e.y2) < 1e-6 for e in ends)  # across the wall, not along the bore
+    assert all(abs(abs(e.x1 - e.x2) - (8.0 - 6.8) / 2) < 1e-6 for e in ends)  # wall to major diameter
+    assert {round(e.y1, 6) for e in ends} <= {round(thin[0].y1, 6), round(thin[0].y2, 6)}  # at an end of the thin lines
+    assert abs(abs(thin[0].y1 - thin[0].y2) - 8.0) < 1e-6  # the thread length, not the 12 mm of the bore
+
+
+def test_a_thread_that_runs_the_whole_bore_has_no_end_line() -> None:
+    for fields in (
+        {"through": True, "depth": 8.0, "thread": ("M8", None)},
+        {"through": False, "depth": 12.0, "thread": ("M8", None)},
+        {"through": True, "depth": 8.0, "thread": ("M8", 8.0)},
+    ):
+        ctx = views_context([hole(0, 10, 10, diameter=6.8, **fields)])
+        draw(ctx, SECTION)
+        assert ctx.sheet.of_layer(model.THREAD_END) == [] and len(ctx.sheet.of_layer(model.THREAD)) == 2
+
+
+def test_the_thread_end_lines_are_thick_cosmetic_edges_of_the_section_view() -> None:
+    import sheet_units
+
+    ctx = views_context([hole(0, 10, 10, diameter=6.8, depth=12.0, through=False, thread=("M8", 8.0))])
+    draw(ctx, SECTION)
+    assert sheet_units.COSMETIC_STYLES[model.THREAD_END] == "thick" and sheet_units.COSMETIC_STYLES[model.THREAD] == "thin"
+
+
 def test_holes_that_are_not_on_one_line_cannot_share_a_cutting_plane_and_the_refusal_says_which_to_name() -> None:
     """The refusal P1 met on a plate: four holes at the corners of a rectangle have no plane through all of them, so
     ``holes="all"`` is refused -- rightly -- and the message names the way out; two of them on one line are cut."""
