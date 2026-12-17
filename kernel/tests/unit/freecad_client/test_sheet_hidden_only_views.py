@@ -85,17 +85,71 @@ def test_a_part_with_nothing_to_cut_is_not_covered() -> None:
 # --- a feature the engineer dimensioned by hand -------------------------------------------------------------------------------
 
 
-def undimensioned(hand: dict[str, int]) -> list[str]:
+POCKET_EDGES = review.FeatureInfo("feature:3", "cut", "pocket", ["face:fillet", "face:back"], ["edge:top"])
+"""The pocket as the page can tell it apart: it made the edge that runs from (0, 0, 8) to (100, 0, 8)."""
+
+
+def at(ctx: sc.Context, *points: tuple[float, float, float]) -> list[list[tuple[float, float]]]:
+    """The page points of model points seen in the top view: each one an end of a hand dimension."""
+    return [[ctx.views["top"].project(p)] for p in points]
+
+
+def undimensioned(hand: dict[str, int], dims: list[dict[str, object]] | None = None) -> list[str]:
     ctx = context(OUTLINE, [], {})
     ctx.extras["hand_marks"] = hand
-    return [f.code for f in review._feature_dimensions(data_of(ctx, [POCKET]))]
+    ctx.extras["hand_dims"] = [{**d, "ends": at(ctx, *d["ends"])} for d in dims or []]  # type: ignore[misc,arg-type]
+    return [f.code for f in review._feature_dimensions(data_of(ctx, [POCKET_EDGES]))]
+
+
+OVERALL = [  # the plate's length and width by hand: its corners, none of them a point of the pocket
+    {"view": "top", "type": "DistanceX", "ends": [(0.0, 60.0, 8.0), (100.0, 60.0, 8.0)]},
+    {"view": "top", "type": "DistanceY", "ends": [(100.0, 60.0, 8.0), (100.0, 10.0, 8.0)]},
+]
+SIZE = {"view": "top", "type": "DistanceX", "ends": [(0.0, 0.0, 8.0), (100.0, 0.0, 8.0)]}
+PLACE = {"view": "top", "type": "DistanceY", "ends": [(0.0, 0.0, 8.0), (0.0, 60.0, 8.0)]}  # from the pocket to the far edge
 
 
 def test_a_pocket_nobody_dimensioned_is_asked_for_its_dimensions() -> None:
     assert undimensioned({}) == ["feature_no_dimension"]
 
 
-def test_two_dimensions_of_his_own_in_the_view_that_looks_at_the_pocket_cover_it() -> None:
-    assert undimensioned({"top": 2}) == []  # the top view looks along the axis of the rounded corner
-    assert undimensioned({"top": 1}) == ["feature_no_dimension"]  # one is a size or a place, not both
-    assert undimensioned({"front": 3}) == ["feature_no_dimension"]  # in a view that does not see the pocket from above
+def test_the_overall_dimensions_and_the_balloons_of_the_engineer_do_not_cover_a_pocket_he_left_bare() -> None:
+    """The failure of the first version: any two dimensions in a view that looked at the pocket let every pocket pass."""
+    assert undimensioned({"top": 5}, OVERALL) == ["feature_no_dimension"]
+    assert undimensioned({"top": 9}) == ["feature_no_dimension"]  # a count of marks (balloons too) says nothing
+
+
+def test_a_dimension_of_his_that_stands_on_the_pocket_is_its_size_and_one_that_starts_from_it_is_its_place() -> None:
+    assert undimensioned({}, [SIZE]) == ["feature_not_located"]
+    print("PLACEONLY", undimensioned({}, [PLACE]))
+    assert undimensioned({}, [SIZE, PLACE]) == []
+    assert undimensioned({}, [SIZE, *OVERALL]) == ["feature_not_located"]  # the overall ones add nothing
+
+
+def test_a_hand_dimension_in_a_view_that_does_not_hold_the_pocket_points_does_not_cover_it() -> None:
+    far = {"view": "top", "type": "DistanceX", "ends": [(0.0, 0.0, 8.0), (100.0, 0.0, 8.0)]}
+    ctx = context(OUTLINE, [], {})
+    ctx.extras["hand_dims"] = [{**far, "view": "front", "ends": at(ctx, *far["ends"])}]  # type: ignore[arg-type]
+    assert [f.code for f in review._feature_dimensions(data_of(ctx, [POCKET_EDGES]))] == ["feature_no_dimension"]
+
+
+class FacesGeometry(PlateGeometry):
+    """The plate, with the outline of the pocket floor (an edge a fillet consumed is not in the part any more, its face is)."""
+
+    def face_outline(self, face_id: str, centre: sc.Vec3, xdir: sc.Vec3, direction: sc.Vec3) -> list[list[sc.Point]]:
+        if face_id != "face:back":
+            raise sc.ItemError(f"{face_id} has no outline")
+        return [[(-16.0, -12.0), (16.0, -12.0), (16.0, 12.0), (-16.0, 12.0)]]  # in the frame of the top view: centre at the origin
+
+
+def test_a_pocket_whose_edges_a_fillet_consumed_is_found_by_the_outline_of_its_faces() -> None:
+    bare = review.FeatureInfo("feature:3", "cut", "pocket", ["face:back"], ["edge:gone"])
+    ctx = context(OUTLINE, [], {})
+    ctx.geometry = FacesGeometry()
+    corner = ctx.views["top"]
+    on_pocket = {"view": "top", "type": "DistanceX", "ends": [[(corner.x - 16.0, corner.y - 12.0)], [(corner.x + 16.0, corner.y - 12.0)]]}
+    on_plate = {"view": "top", "type": "DistanceX", "ends": [[(corner.x - 50.0, corner.y - 30.0)], [(corner.x + 50.0, corner.y - 30.0)]]}
+    ctx.extras["hand_dims"] = [on_plate]
+    assert [f.code for f in review._feature_dimensions(data_of(ctx, [bare]))] == ["feature_no_dimension"]
+    ctx.extras["hand_dims"] = [on_pocket]
+    assert [f.code for f in review._feature_dimensions(data_of(ctx, [bare]))] == ["feature_not_located"]  # a size, no place yet

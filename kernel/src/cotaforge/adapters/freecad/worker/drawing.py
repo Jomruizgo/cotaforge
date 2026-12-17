@@ -2468,6 +2468,66 @@ def hand_marks(page: Any) -> dict[str, int]:
     return found
 
 
+def _subnames(ref: Any) -> list[tuple[Any, str]]:
+    """``References2D`` of a dimension as ``(view object, sub-element name)`` pairs: FreeCAD answers ``(object, "Vertex3")`` or
+    ``(object, ("Vertex3", "Vertex5"))`` depending on the version."""
+    found: list[tuple[Any, str]] = []
+    for item in ref or ():
+        try:
+            obj, subs = item[0], item[1]
+        except (IndexError, TypeError):
+            continue
+        for sub in [subs] if isinstance(subs, str) else list(subs or ()):
+            found.append((obj, str(sub)))
+    return found
+
+
+def _ref_ends(view: Any, sub: str, origin: tuple[float, float], scale: float) -> list[tuple[float, float]]:
+    """The page points a reference of a dimension stands for: a vertex is one end, a straight edge is its two ends, a circle
+    its centre (the dimension of a diameter or a radius)."""
+    match = re.fullmatch(r"(Vertex|Edge)(\d+)", sub)
+    if match is None:
+        return []
+    index = int(match.group(2))
+
+    def page(v: Any) -> tuple[float, float]:
+        return origin[0] + float(v.X) * scale, origin[1] + float(v.Y) * scale
+
+    if match.group(1) == "Vertex":
+        return [page(view.getVertexByIndex(index))]
+    edge = view.getEdgeByIndex(index)
+    curve = getattr(edge, "Curve", None)
+    if curve is not None and hasattr(curve, "Radius") and hasattr(curve, "Center"):
+        return [(origin[0] + float(curve.Center.x) * scale, origin[1] + float(curve.Center.y) * scale)]
+    return [page(v) for v in edge.Vertexes[:2]]
+
+
+def hand_dimensions(page: Any) -> list[dict[str, Any]]:
+    """The dimensions of the TechDraw page that the mirror did not make (the engineer's own), as plain data for ``sheet_review``:
+    ``{"view": name, "type": TechDraw's type, "ends": [[page points of one end], ...]}``. Each vertex a dimension references is an
+    end, each straight edge two, a circle one (its centre); the review matches those points with the geometry of a feature. A
+    dimension that does not read (an extent one has no sub-elements) gives no ends, so it covers nothing."""
+    names = view_names(page)
+    found: list[dict[str, Any]] = []
+    for obj in page.Views:
+        if sheet_mirror.PROP_KEY in obj.PropertiesList or not str(obj.TypeId).endswith("DrawViewDimension"):
+            continue
+        ends: list[list[tuple[float, float]]] = []
+        view_name = ""
+        try:
+            for view, sub in _subnames(obj.References2D):
+                key = names.get(str(getattr(view, "Name", "")))
+                if key is None:
+                    continue
+                view_name = view_name or key
+                points = _ref_ends(view, sub, _page_position(page, view), float(view.getScale()))
+                ends.extend([p] for p in points)
+        except Exception:  # noqa: BLE001 - FreeCAD raises plain exceptions of every kind: a dimension that does not read covers nothing
+            ends = []
+        found.append({"view": view_name, "type": str(getattr(obj, "Type", "")), "ends": ends})
+    return found
+
+
 def iso_info(page: Any) -> sc.ViewInfo | None:
     """The isometric view of the sheet as an item sees it (balloons can be placed on it); ``None`` when it is gone."""
     for view in part_views(page):
@@ -3754,6 +3814,7 @@ def _review_data(
     data = sheet_review.ReviewInput(items, {r.id: r for r in results}, ctx, sheet, feature_infos(doc))
     ctx.extras["review_input"] = data
     ctx.extras["hand_marks"] = hand_marks(page)  # what the engineer put on the TechDraw page by hand
+    ctx.extras["hand_dims"] = hand_dimensions(page)  # his dimensions with the page points they stand on (``sheet_review``)
     try:  # the thread arcs the page holds, whoever drew them (``thread_no_representation`` reads them)
         ctx.extras["page_circles"] = sheet_native.cosmetic_circles(page)
     except Exception as exc:  # noqa: BLE001 - FreeCAD raises plain exceptions of every kind: listed, never skipped

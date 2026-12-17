@@ -247,3 +247,77 @@ async def test_views_of_hidden_lines_that_a_section_shows_are_blocked_until_drop
         await cad.ok("drawing", action="capture")
         assert "review requested" in await cad.ok("drawing", action="request_review")
         cad.built = False
+
+
+# the engineer at the sheet, with TechDraw's own dimension object: a distance between two vertices of the top view, picked by where
+# they are in the view (the plate is 100 x 60 with a 1 mm chamfer on the perimeter; the pocket is 40 x 24 with corners of radius 4)
+HAND_DIMENSION = """
+import FreeCAD as App, TechDraw, json
+doc = App.ActiveDocument
+view = next(v for v in doc.Objects if v.TypeId == "TechDraw::DrawProjGroupItem" and v.Type == "Top")
+found = []
+index = 0
+while index < 400:
+    try:
+        v = view.getVertexByIndex(index)
+    except Exception:
+        break
+    found.append((index, float(v.X), float(v.Y)))
+    index += 1
+def near(x, y):
+    return min(found, key=lambda f: (f[1] - x) ** 2 + (f[2] - y) ** 2)
+def dimension(kind, a, b):
+    d = doc.addObject("TechDraw::DrawViewDimension", "HandDim")
+    d.Type = kind
+    d.MeasureType = "Projected"
+    d.References2D = [(view, "Vertex%d" % near(*a)[0]), (view, "Vertex%d" % near(*b)[0])]
+    next(o for o in doc.Objects if o.TypeId == "TechDraw::DrawPage").addView(d)
+    doc.recompute()
+    return d.Name
+made = []
+for spec in __SPECS__:
+    made.append(dimension(spec[0], spec[1], spec[2]))
+print("HAND " + json.dumps({"made": made, "vertices": len(found)}))
+"""
+OVERALL_HAND = [["DistanceX", [-50, 30], [50, 30]], ["DistanceY", [50, -30], [50, 30]]]
+POCKET_HAND = [  # its size (two corners of its floor) and its place (a corner of the plate to a corner of the pocket), in both directions
+    ["DistanceX", [-16, -12], [16, -12]],
+    ["DistanceY", [-16, -12], [-16, 12]],
+    ["DistanceX", [-50, -30], [-16, -12]],
+    ["DistanceY", [-50, -30], [-16, -12]],
+]
+
+
+async def hand(cad: Cad, specs: list[list[object]]) -> None:
+    reply = await cad("run_native", code=HAND_DIMENSION.replace("__SPECS__", repr(specs)), intent="dimension the sheet by hand")
+    assert not reply.is_error and "HAND " in reply.text, reply.text
+
+
+async def test_overall_dimensions_by_hand_do_not_cover_a_bare_pocket_and_one_on_the_pocket_does(
+    workspace: Path, tmp_path: Path
+) -> None:
+    async with running_server(workspace, visible=True) as (cad, _):
+        await build_plate(cad)
+        await cad.ok(
+            "drawing",
+            action="create",
+            title="Placa con cotas a mano",
+            template="A3",
+            language="es",
+            views=["top", "front", "iso"],
+            scale="1:1",
+        )
+        await cad.ok("drawing", action="add", items=NOTES)
+        cad.looks = False
+        await hand(cad, OVERALL_HAND)  # the plate's length and width, by hand: not one point of the pocket
+        await cad.ok("drawing", action="capture")
+        bare = await cad.err("drawing", action="request_review")
+        print("OVERALL BY HAND", bare)
+        assert "feature_no_dimension" in bare and "pocket" in bare
+        await hand(cad, POCKET_HAND)  # the pocket's width and the distance between two of its edges, by hand
+        await cad.ok("drawing", action="capture")
+        review = await cad.ok("drawing", action="review")
+        print("POCKET BY HAND", review)
+        assert "BLOCKS EXPORT feature_no_dimension" not in review and "BLOCKS EXPORT feature_not_located" not in review
+        assert "review requested" in await cad.ok("drawing", action="request_review")
+        cad.built = False
