@@ -400,3 +400,23 @@ def test_a_finding_of_a_rule_the_type_excludes_does_not_hold_the_export_of_that_
     with_intent(settings, "# Hoja\n\n## Función\n- Una placa.\n")  # the type is no longer declared: a part
     plain = info.model_copy(update={"facts": {"sheet": 1, "part": 1}})
     assert [f.code for f in drawing_gate.missing(call.session, plain).findings] == ["no_isometric", "page_test_marker"]
+
+
+def test_the_review_does_not_call_blocking_or_count_a_finding_the_sheet_type_excludes(settings: Settings) -> None:
+    from cotaforge.contract import DrawingSheetInfo
+
+    choose_steps(settings)
+    with_intent(settings, "# Hoja\n\n## Tipo de plano\n- Nesting layout\n")
+    call, fake = shaft_session(settings)
+    call.ok("drawing", action="create")
+    info = DrawingSheetInfo(
+        sheet="Drawing", template="A3", language="es", page_mm=(420.0, 297.0), scale=1.0, facts={"sheet": 1, "assembly": 1},
+        findings=(finding("no_isometric", "Sin isométrica"), finding("page_test_marker", "Marca de prueba")),
+    )
+    text = "\n".join(drawing_gate.review_lines(call.session, info))
+    assert "1 block(s) the export" in text
+    assert "BLOCKS EXPORT page_test_marker" in text
+    assert "warning (does not block export) no_isometric" in text and "BLOCKS EXPORT no_isometric" not in text
+    with_intent(settings, "# Hoja\n\n## Función\n- Una placa.\n")  # a part again: the isometric holds
+    part = info.model_copy(update={"facts": {"sheet": 1, "part": 1}})
+    assert "2 block(s) the export" in "\n".join(drawing_gate.review_lines(call.session, part))

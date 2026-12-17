@@ -339,7 +339,7 @@ def missing(session: Session, sheet: DrawingSheetInfo, now: float | None = None)
     rows = sheet_requirements(session, sheet)
     found.requirements = [r for r in rows if not r.closed]
     claimed = reqs.claimed_codes(rows)  # a row takes in its findings: they are shown and closed under it
-    excluded = catalog.load().excluded_codes(plan_context(session, sheet).sheet_type)  # a type whose method excludes a rule is not held by it
+    excluded = excluded_codes(session, sheet)  # a type whose method excludes a rule is not held by it
     found.findings = [
         f
         for f in sheet.findings
@@ -515,10 +515,16 @@ def _remark_line(who: str, remark: DrawingRemark) -> str:
 # --- the review ---------------------------------------------------------------------------------------------------------
 
 
-def severity_label(finding: Any) -> str:
+def excluded_codes(session: Session, sheet: DrawingSheetInfo) -> set[str]:
+    """The review findings no rule holds on this sheet's type (``applies.not_sheet_types``): never blocking, never counted."""
+    return catalog.load().excluded_codes(plan_context(session, sheet).sheet_type)
+
+
+def severity_label(finding: Any, excluded: set[str] | frozenset[str] = frozenset()) -> str:
     """How a finding is labelled in every list the agent reads, in this one place: a finding that holds the export says so
-    (``warning`` alone reads as optional); one that does not says that too."""
-    if finding.blocking:
+    (``warning`` alone reads as optional); one that does not says that too. ``excluded``: the codes this sheet type's method
+    excludes, which never hold the export."""
+    if finding.blocking and finding.code not in excluded:
         return "BLOCKS EXPORT"
     return f"{finding.severity} (does not block export)"
 
@@ -528,6 +534,7 @@ def review_lines(session: Session, sheet: DrawingSheetInfo) -> list[str]:
     and where that stands (or, in ``own``, the questions of judgement and the memory entries) and what the export
     still waits for."""
     brief = _brief(session)
+    excluded = excluded_codes(session, sheet)
     pending = [f for f in sheet.findings if f.answer is None]
     done = [f for f in sheet.findings if f.answer is not None]
     lines: list[str] = []
@@ -538,7 +545,7 @@ def review_lines(session: Session, sheet: DrawingSheetInfo) -> list[str]:
     else:
         warnings = sum(f.severity == "warning" for f in pending)
         tail = f", {len(done)} answered" if done else ""
-        blocking = sum(f.blocking and not reqs.finding_closed(f) for f in pending)
+        blocking = sum(f.blocking and f.code not in excluded and not reqs.finding_closed(f) for f in pending)
         lines.append(
             f"review: {warnings} warning(s), {len(pending) - warnings} to confirm{tail}; {blocking} block(s) the export "
             "until fixed or answered"
@@ -548,7 +555,7 @@ def review_lines(session: Session, sheet: DrawingSheetInfo) -> list[str]:
     for f in pending:
         refs = ", ".join([*f.items, *f.features])
         under = f" (row {owner[f.code]})" if f.code in owner else ""
-        lines.append(f"  {severity_label(f)} {finding_id(f)}{' [' + refs + ']' if refs else ''}{under}: {f.message}")
+        lines.append(f"  {severity_label(f, excluded)} {finding_id(f)}{' [' + refs + ']' if refs else ''}{under}: {f.message}")
     lines += _requirement_lines(rows, brief.lang)
     lines += _answered_lines(session, sheet, done, rows)
     if brief.drawing_review == "own":
