@@ -97,7 +97,10 @@ def test_the_review_of_a_drawing_that_a_crash_took_comes_back_when_the_file_is_o
         call.ok("doc", action="new", name="plate")
         call.ok("op", name="sketch", params=SKETCH)
         call.ok("op", name="extrude", params={"sketch": "s1", "depth_mm": 10})
-        call.ok("drawing", action="create", template="A4", title="Plate")
+        call.ok("doc", action="set_material", material="Acero AISI 1045, placa de 3/4 in (19 mm)")
+        call.ok("drawing", action="create", template="A4", title="Plate", views=["top", "iso"])
+        # the drafter has fixed the obvious (the material, the process on the sheet, no view with nothing on it) before asking
+        call.ok("drawing", action="add", items=[{"type": "overall"}, {"type": "note", "text": "Proceso: fresado CNC. Cantidad: 1 pieza."}])
         call.ok("doc", action="save", path="plate.FCStd")  # the sheet is in the file, the review is not yet
         call.ok("memory", action="brief", drawing_review="ingeniero_o_fabricante", text="the engineer chooses")
         call.ok("drawing", action="request_review")
