@@ -848,6 +848,28 @@ rules:
     sources: [owner]
     checks: []
     weight: debt
+  - id: nesting.stock_formats
+    step: views
+    applies: {sheet_types: [nesting]}
+    text: >-
+      The stock is 1220 x 2440 mm (4 x 8 ft) or 1524 x 3048 mm (5 x 10 ft); each sheet of the layout is drawn to its
+      outline with its format written, one layout per material and thickness. Another format only on the engineer's
+      order.
+    origin: owner
+    sources: [owner]
+    checks: []
+    weight: debt
+  - id: nesting.scale_and_layout_dxf
+    step: deliverables
+    applies: {sheet_types: [nesting]}
+    text: >-
+      The scale of the layout is unmistakable (large, in the title block and in a note), and each stock sheet is
+      delivered as a 1:1 DXF of closed contours with nothing else on the cut layer; the note says the cutter works from
+      the DXF, never from measuring the PDF.
+    origin: owner
+    sources: [owner]
+    checks: []
+    weight: debt
   - id: deliverables.one_sheet_one_file
     step: deliverables
     text: >-

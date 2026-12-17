@@ -744,6 +744,7 @@ _SECTIONS = {
     "welds": ("welds", "soldaduras"),
     "dimensions": ("dimensions", "cotas"),
     "relations": ("functional relations", "relaciones funcionales"),
+    "type": ("sheet type", "drawing type", "tipo de plano", "tipo de hoja", "tipo de dibujo"),  # before "sheet": they start with it
     "sheet": ("sheet", "hoja"),
     "quantity": ("quantity", "cantidad"),
 }

@@ -242,3 +242,85 @@ def test_every_sheet_type_method_names_only_steps_of_the_sequence() -> None:
     keys = {key for key, _ in plan.SEQUENCE}
     for name, method in plan.sheet_types().items():
         assert name in catalog.load().sheet_types and set(method.steps) == keys, name
+    assert set(plan.sheet_types()) == set(catalog.load().sheet_types)  # every type of the catalog has its method
+
+
+# --- the types of sheet that are not a plain part or assembly ---------------------------------------------------------------
+
+WELDED_FACTS = {"sheet": 1, "part": 1, "weldment": 1, "quantity_on_sheet": 1}
+STOCK_ASSEMBLY_FACTS = {"sheet": 1, "assembly": 1, "stock_format": 1}
+
+
+def test_welds_in_the_model_or_the_declared_type_make_a_welded_sheet() -> None:
+    assert context.build(WELDED_FACTS, {}).sheet_type == "welded"
+    assert context.build({"sheet": 1, "part": 1, "weld_items": 2}, {}).sheet_type == "welded"
+    declared = context.build({"sheet": 1, "part": 1}, {"type": "Plano de conjunto soldado"})
+    assert declared.sheet_type == "welded" and "weld_joint" in declared.features and "welding" in declared.processes
+    assert context.build({"sheet": 1, "part": 1}, {"process": "Corte por láser y luego soldado"}).sheet_type == "part"  # the part's own route
+
+
+def test_an_exploded_view_on_the_sheet_asked_for_or_declared_makes_an_exploded_sheet() -> None:
+    assert context.build({**ASSEMBLY_FACTS, "exploded_views": 1}, {}).sheet_type == "exploded"
+    assert context.build(ASSEMBLY_FACTS, {"sheet": "A3, vista explosionada del conjunto"}).sheet_type == "exploded"
+    assert context.build(ASSEMBLY_FACTS, {"type": "Exploded assembly drawing"}).sheet_type == "exploded"
+    assert context.build(ASSEMBLY_FACTS, {"sheet": "A3, sin vista explosionada"}).sheet_type == "assembly"  # a denial is not a request
+
+
+def test_a_nesting_is_declared_or_an_assembly_on_a_stock_format() -> None:
+    assert context.build({"sheet": 1, "assembly": 1}, {"type": "Distribución de corte (nesting)"}).sheet_type == "nesting"
+    assert context.build(STOCK_ASSEMBLY_FACTS, {}).sheet_type == "nesting"
+    assert context.build({"sheet": 1, "part": 1, "stock_format": 1}, {}).sheet_type == "part"  # a part is not a layout of parts
+    assert context.build({"sheet": 1, "assembly": 1}, {}).sheet_type == "assembly"
+
+
+def test_two_special_types_or_two_declared_or_welding_on_an_assembly_stay_a_question_never_a_guess() -> None:
+    both = context.build({**WELDED_FACTS, "exploded_views": 1}, {})
+    assert both.sheet_type == "" and [q.id for q in both.questions if q.key == "type"] == ["plan.type"]
+    two = context.build({"sheet": 1, "part": 1}, {"type": "pieza o conjunto, no sé"})
+    assert two.sheet_type == "" and any(q.key == "type" and "more than one" in q.text for q in two.questions)
+    ambiguous = context.build(ASSEMBLY_FACTS, {"process": "Unión de las piezas por soldadura MIG"})
+    assert ambiguous.sheet_type == "assembly" and any(q.key == "type" for q in ambiguous.questions)
+    settled = context.build(ASSEMBLY_FACTS, {"process": "Unión de las piezas por soldadura MIG", "type": "conjunto soldado"})
+    assert settled.sheet_type == "welded" and not [q for q in settled.questions if q.key == "type"]
+    assert not [q for q in context.build({"sheet": 1}, {"type": "pieza"}).questions if q.key == "type"]  # declared, the CAD silent
+    assert [q.key for q in context.build({}, {}).questions if q.key == "type"] == ["type"]
+
+
+def test_the_type_answer_of_the_plan_feeds_the_context_back() -> None:
+    open_ = context.build({**WELDED_FACTS, "exploded_views": 1}, {})
+    assert any(q.key == "type" for q in open_.questions)
+    assert context.build({**WELDED_FACTS, "exploded_views": 1}, {"type": "plano soldado"}).sheet_type == "welded"  # what the sheet keeps as the answer
+
+
+def test_an_exploded_and_a_nesting_sheet_ask_for_what_they_use() -> None:
+    exploded = context.build({"sheet": 1, "assembly": 1, "exploded_views": 1}, {})
+    assert {q.key for q in exploded.questions} == {"quantity"}  # no process, material, datums, relations or fits to ask
+    nesting = context.build(STOCK_ASSEMBLY_FACTS, {})
+    assert {q.key for q in nesting.questions} == {"process", "material", "quantity"}  # the cut and the plate are its content
+
+
+def test_a_welded_sheet_is_served_its_own_method_and_the_weld_rules() -> None:
+    made = plan.build(context.build(WELDED_FACTS, {"process": "Soldadura MAG", "datums": "cara de apoyo en el útil"}), catalog.load())
+    assert made.method is not None and "welder" in made.method.reader
+    assert "cut list" in step(made, "notes").method and "stand at the jig" in step(made, "review").method
+    assert {"welded.weld_symbols", "welded.no_form_of_detailed_parts"} <= ids(step(made, "dimensions"))
+    assert "this welded sheet never carries" in "\n".join(plan.render(made, step=4))
+
+
+def test_an_exploded_sheet_is_served_its_own_method_and_no_dimension_rule_of_a_part() -> None:
+    made = plan.build(context.build({**ASSEMBLY_FACTS, "exploded_views": 1}, {"quantity": "1"}), catalog.load())
+    assert made.method is not None and "spares" in made.method.reader
+    assert "mounting directions" in step(made, "references").method
+    assert "assembly.parts_list_and_balloons" in ids(step(made, "notes"))
+    assert not {"section.solid_parts_not_cut", "section.bearing_simplified", "welded.no_form_of_detailed_parts"} & set().union(*(ids(s) for s in made.steps))
+    assert "this exploded sheet never carries" in "\n".join(plan.render(made, step=4))
+
+
+def test_a_nesting_sheet_is_served_its_own_method_and_its_rules() -> None:
+    made = plan.build(context.build(STOCK_ASSEMBLY_FACTS, {"process": "Corte láser", "material": "Acero A36 6 mm", "quantity": "20"}), catalog.load())
+    assert made.method is not None and "cutting shop" in made.method.reader
+    assert "nesting.stock_formats" in ids(step(made, "views")) and "stock format" not in step(made, "views").method
+    assert {"nesting.scale_and_layout_dxf", "deliverables.nesting_remnant", "deliverables.cut_dxf"} <= ids(step(made, "deliverables"))
+    assert "1:1 DXF" in step(made, "deliverables").method and "Do not rearrange" in " ".join(step(made, "views").method.split())
+    assert "this nesting sheet never carries" in "\n".join(plan.render(made, step=4))
+    assert not {"dimensions.size_and_position", "keyway.dimensioned"} & set().union(*(ids(s) for s in made.steps))

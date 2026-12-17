@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 PROCESS_WORDS: dict[str, str] = {
@@ -37,6 +37,21 @@ _MANUAL_WELD = re.compile(
 """A hand weld ("soldadura a mano", "soldadura MIG manual", "manual welding"): welding the shop does with a torch is not hand
 work, so these phrases are taken out before the words of ``hand_tools`` are looked for (up to three words may stand between
 the weld and "manual"; a conjunction ends the phrase: "soldadura y limado a mano" still names the hand filing)."""
+TYPE_WORDS: dict[str, str] = {
+    "exploded": r"explosion|explod",
+    "nesting": r"nesting|anidad|distribucion de (?:corte|las piezas|piezas)|cutting layout|cut layout",
+    "welded": r"solda|\bweld",
+    "assembly": r"conjunto|assembl",
+    "part": r"\bpieza\b|\bparte\b|\bpart\b|component|fabricacion",
+}
+"""The words of the intent file (its type section, or the sheet section) that name each catalog sheet type, on unaccented lower case.
+The three that stand for a special sheet (``SPECIAL``) outrank the two plain ones: "exploded assembly" is an exploded sheet."""
+SPECIAL = ("welded", "exploded", "nesting")
+NO_PROCESS = ("assembly", "exploded")
+"""The sheets of how parts are joined or shown: no process or material of their own to ask for (a nesting layout has both)."""
+NO_DIMENSIONS = ("exploded", "nesting")
+"""The sheets that dimension no part (an exploded view none at all, a nesting layout only its stock): no datums, relations or fits to ask."""
+_NEGATORS = frozenset({"sin", "no", "not", "without", "ni", "nunca", "never", "ningun", "ninguna"})
 QUESTION_PREFIX = "plan."
 """The id of an open question of the context starts with it (``plan.process``): the sheet keeps its answer."""
 QUESTION_KEYS = ("type", "process", "material", "quantity", "datums", "relations", "fits")
@@ -99,6 +114,55 @@ def processes_in(text: str) -> tuple[str, ...]:
     return tuple(name for name in PROCESS_WORDS if name in found)
 
 
+def _named(text: str, words: str) -> bool:
+    """Whether ``text`` names the thing ``words`` match, and not as a denial ("sin vista explosionada", "no nesting")."""
+    plain = " ".join(_plain(text).split())
+    for found in re.finditer(words, plain):
+        before = re.findall(r"[a-z]+", plain[: found.start()])[-3:]
+        if not _NEGATORS & set(before):
+            return True
+    return False
+
+
+def types_named(text: str) -> tuple[str, ...]:
+    """The sheet types an intent file's words name: the special ones if any is named (they outrank the plain ones), else the
+    plain ones. More than one is a contradiction the caller turns into a question."""
+    named = [name for name, words in TYPE_WORDS.items() if _named(text, words)]
+    special = [n for n in named if n in SPECIAL]
+    return tuple(special or named)
+
+
+def _sheet_type(has: Callable[[str], bool], sections: Mapping[str, str]) -> tuple[str, str]:
+    """The type of the sheet and, when it cannot be decided, why (else ``""``). The CAD's measures and the intent file both
+    count: a special type is decided when exactly one of them is shown (a weldment or welds in the model, an exploded view
+    in the sheet or asked for, a nesting assembly on a stock format, or the type declared); two shown at once, or a declared
+    type that names two, is not decided by anybody here."""
+    declared = types_named(_said(sections, "type"))
+    asked_exploded = _named(_said(sections, "sheet"), TYPE_WORDS["exploded"])
+    shown = {
+        "welded": has("weldment") or has("weld_items") or "welded" in declared,
+        "exploded": has("exploded_views") or asked_exploded or "exploded" in declared,
+        "nesting": "nesting" in declared or (has("assembly") and has("stock_format")),
+    }
+    special = [name for name in SPECIAL if shown[name]]
+    said = [name for name in SPECIAL if name in declared]
+    if len(said) == 1:  # the type the engineer or the intent file names settles what the sheet shows: it is his word
+        return said[0], ""
+    if len(special) > 1:
+        return "", f"the sheet shows more than one special type ({', '.join(special)}): which one is it?"
+    if special:
+        return special[0], ""
+    plain = [t for t in declared if t not in SPECIAL]
+    if len(plain) > 1:
+        return "", f"the intent file names more than one type of sheet ({', '.join(plain)}): which one is it?"
+    measured = "assembly" if has("assembly") else "part" if has("part") else ""
+    if measured:
+        return measured, ""
+    if plain:
+        return plain[0], ""
+    return "", "the CAD does not say whether this is a part, a welded part, an assembly, an exploded view or a nesting layout"
+
+
 def _said(sections: Mapping[str, str], key: str) -> str:
     text = " ".join((sections.get(key) or "").split()).lstrip("-*• ").strip()
     return "" if _NOTHING.match(_plain(text)) else text
@@ -107,7 +171,12 @@ def _said(sections: Mapping[str, str], key: str) -> str:
 def build(facts: Mapping[str, int], sections: Mapping[str, str], title_material: str = "") -> SheetContext:
     """The context of one sheet. ``facts``: the counts of the CAD's review (empty: this CAD reports none); ``sections``:
     the intent file by section key (function, mating, fits, datums, process, material, relations, quantity...);
-    ``title_material``: the material the title block already prints."""
+    ``title_material``: the material the title block already prints.
+
+    The type of sheet comes from the facts ``weldment`` and ``weld_items``, ``assembly``, ``part`` and, when a CAD reports them,
+    ``exploded_views`` (an exploded view on the sheet) and ``stock_format`` (the assembly's outline is a stock format); and from
+    the intent file: its ``type`` section, an exploded view asked for in its ``sheet`` section. Two special types at once, or
+    none to go on, is the question ``plan.type``, never a guess."""
 
     def has(name: str) -> bool:
         return facts.get(name, 0) > 0
@@ -115,27 +184,27 @@ def build(facts: Mapping[str, int], sections: Mapping[str, str], title_material:
     everything = "\n".join(sections.values())
     questions: list[Question] = []
 
-    if has("weldment"):
-        sheet_type = "welded"
-    elif has("assembly"):
-        sheet_type = "assembly"
-    elif has("part"):
-        sheet_type = "part"
-    else:
-        sheet_type = ""
-        questions.append(
-            Question("purpose", "sheet type", "the CAD does not say whether this is a part, a welded part or an assembly", "type")
-        )
-
+    sheet_type, undecided = _sheet_type(has, sections)
     process_text = _said(sections, "process")
     found = set(processes_in(process_text))
+    if undecided:
+        questions.append(Question("purpose", "sheet type", undecided, "type"))
+    elif sheet_type == "assembly" and "welding" in found and not types_named(_said(sections, "type")):
+        questions.append(
+            Question(
+                "purpose",
+                "sheet type",
+                "the CAD says assembly, but the process section names welding: is this an assembly sheet or a welded one?",
+                "type",
+            )
+        )
     if has("sheet_metal"):
         found.add("sheet_metal_bending")
-    if has("weldment"):
+    if has("weldment") or sheet_type == "welded":
         found.add("welding")
     if has("mould_items"):
         found.add("injection_moulding")
-    if not process_text and sheet_type != "assembly":
+    if not process_text and sheet_type not in NO_PROCESS:
         questions.append(
             Question(
                 "purpose",
@@ -151,7 +220,7 @@ def build(facts: Mapping[str, int], sections: Mapping[str, str], title_material:
         )
 
     material = _said(sections, "material") or title_material.strip()
-    if not material and sheet_type != "assembly":
+    if not material and sheet_type not in NO_PROCESS:
         questions.append(Question("purpose", "material", "neither the intent file nor the title block gives the material", "material"))
     quantity = _said(sections, "quantity")
     if not quantity and not has("quantity_on_sheet"):
@@ -178,18 +247,18 @@ def build(facts: Mapping[str, int], sections: Mapping[str, str], title_material:
         "datum": has("datum_items") or bool(datums),
         "geometric_tolerance": has("gdt_items") or bool(_GEOMETRIC.search(_plain(relations))),
         "functional_relation": bool(relations),
-        "weld_joint": has("weldment") or has("weld_items"),
+        "weld_joint": has("weldment") or has("weld_items") or sheet_type == "welded",
         "solid_part_in_section": sheet_type in ("assembly", "welded") and has("sections"),
         "parting_line": has("mould_items"),
         "bend": has("sheet_metal"),
         "section": has("sections"),
         "part_in_assembly": sheet_type == "assembly",
     }
-    if not datums and (holes or turned or sheet_type != "part"):
+    if not datums and (holes or turned or sheet_type != "part") and sheet_type not in NO_DIMENSIONS:
         questions.append(
             Question("references", "datums", "the intent file declares no datums: where the positions are counted from", "datums")
         )
-    if not relations:
+    if not relations and sheet_type not in NO_DIMENSIONS:
         questions.append(
             Question(
                 "dimensions",
@@ -198,7 +267,7 @@ def build(facts: Mapping[str, int], sections: Mapping[str, str], title_material:
                 "relations",
             )
         )
-    if not fits_text and (turned or has("fit_holes")):
+    if not fits_text and (turned or has("fit_holes")) and sheet_type not in NO_DIMENSIONS:
         questions.append(
             Question("tolerances", "fits", "the intent file declares no fits: which diameters seat or locate another part", "fits")
         )
