@@ -660,16 +660,21 @@ class Caller:
         self.last: Reply | None = None
         self._engineer: Engineer | None = None
         self.looks = looks
-        """Look at the sheet before an export of it, like the agent does (the export waits for a capture taken after the last
+        """Look at the sheet before an export of it or a request for review, like the agent does (both wait for a capture taken after the last
         change): the tests of the export are about something else; the ones about the look itself pass looks=False."""
 
     def __call__(self, tool: str, **arguments: Any) -> Reply:
         if (
             self.looks
-            and tool == "export"
-            and arguments.get("action") in ("pdf", "dxf")
-            and arguments.get("face") is None
-            and arguments.get("flat") is None
+            and (
+                (
+                    tool == "export"
+                    and arguments.get("action") in ("pdf", "dxf")
+                    and arguments.get("face") is None
+                    and arguments.get("flat") is None
+                )
+                or (tool == "drawing" and arguments.get("action") == "request_review")
+            )
             and "capture_drawing" in self.session.capabilities.tools
         ):
             call_tool(self.session, "drawing", {"action": "capture", "sheet": arguments.get("sheet")})
