@@ -12,7 +12,8 @@
 #   id        stable name (sheet_type.topic / process.topic / feature.topic / layout.topic ...)
 #   step      purpose | views | references | dimensions | tolerances | notes | deliverables | layout | review
 #             (layout: holds at every step, it is how the sheet is laid out; review: who checks the sheet)
-#   applies   sheet_types / processes / features it is for; empty or absent = every drawing
+#   applies   sheet_types / processes / features it is for; empty or absent = every drawing; not_sheet_types: the types
+#             it is NOT for (their method excludes it: no plan serves it and no gate counts its findings there)
 #   text      what the rule asks, in one or two sentences
 #   standard  the standard it rests on, if any (numbers only: no clause until checked against the text)
 #   origin    standard | owner | harness  (owner: the owner's own practice, given in the workshop)
@@ -93,6 +94,7 @@ rules:
   # ---------------------------------------------------------------- views
   - id: views.each_view_shows_its_own
     step: views
+    applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       Every view shows something no other view shows. Only the isometric may carry no dimension.
     standard: ISO 128-30
@@ -130,6 +132,7 @@ rules:
     weight: blocks
   - id: views.isometric
     step: views
+    applies: {not_sheet_types: [nesting]}
     text: >-
       The isometric stays on the sheet, in colour by hole kind (precision red, plain green, threaded blue), with its
       own scale under it when it differs.
@@ -140,6 +143,7 @@ rules:
     weight: blocks
   - id: views.hidden_or_section
     step: views
+    applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       Inner features are shown by a section where hidden lines would be dense or the feature is not seen.
     origin: standard
@@ -278,6 +282,7 @@ rules:
   # ---------------------------------------------------------------- references
   - id: references.functional_datums
     step: references
+    applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       Positions are counted from the functional references the intent file declares (or a declared symmetry); with
       none it is asked, never from the corner of the part's box. create takes symmetry=true only if the intent file
@@ -311,7 +316,7 @@ rules:
   # ---------------------------------------------------------------- dimensions
   - id: dimensions.size_and_position
     step: dimensions
-    applies: {sheet_types: [part]}
+    applies: {sheet_types: [part], not_sheet_types: [exploded, nesting]}
     text: >-
       Every hole, feature and radius carries its size and its position from a reference the sheet has, once.
     standard: ISO 129-1
@@ -323,7 +328,7 @@ rules:
     weight: blocks
   - id: dimensions.functional_direct
     step: dimensions
-    applies: {features: [functional_relation]}
+    applies: {features: [functional_relation], not_sheet_types: [exploded, nesting]}
     text: >-
       Every measure the function depends on is on the sheet directly, between the two features that define it, with
       its tolerance or fit; never the result of a chain.
@@ -335,6 +340,7 @@ rules:
     weight: debt
   - id: dimensions.scheme_from_function
     step: dimensions
+    applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       Each dimension says what is critical: from a datum, that distance to the datum; in a chain, each link; between
       two features, the relation between them. It holds for every dimension (lengths, steps, slots, shoulders, faces,
@@ -346,6 +352,7 @@ rules:
     weight: debt
   - id: dimensions.for_the_instrument
     step: dimensions
+    applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       The scheme follows the instrument the shop measures with (caliper by default; micrometer, depth gauge, height
       gauge and dial indicator are general): spacing within each hole group plus one locator from a real flat face the
@@ -378,6 +385,7 @@ rules:
     weight: blocks
   - id: dimensions.once
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       One dimension per feature and direction; no repeated or chained-closed dimension, and no dimension given
       twice under different kinds. A chain that closes on the overall size is this defect (8 + 44 + 8 on a 60 plate:
@@ -392,6 +400,7 @@ rules:
     weight: blocks
   - id: dimensions.no_redundant
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       No dimension is the sum or the difference of others of the same view and axis (the overall length is not given
       beside the segments that add up to it); the shop gets each measure once, by one chain of independent dimensions.
@@ -407,6 +416,7 @@ rules:
     weight: blocks
   - id: dimensions.never_on_hidden
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       A hidden line is never dimensioned: no dimension has a hidden edge, or the end of one, as a reference. The
       feature is dimensioned where it is seen face-on: in the standard view that looks at it square (add_view puts it
@@ -419,6 +429,7 @@ rules:
     weight: blocks
   - id: dimensions.repeated_in_views
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       The same size shown in two views is a style fault the shop reads without trouble.
     standard: ISO 129-1
@@ -427,6 +438,7 @@ rules:
     weight: warns
   - id: dimensions.stacks
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       Parallel dimensions run shortest nearest the part, longest outermost, evenly spaced; extension lines never
       cross another dimension's line.
@@ -437,6 +449,7 @@ rules:
     weight: blocks
   - id: dimensions.side_and_arrows
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       A dimension stands on the side of the feature where its extension lines cross the least part; a short one has
       its arrows outside.
@@ -446,6 +459,7 @@ rules:
     weight: warns
   - id: dimensions.outside_outline
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       Dimensions stand outside the outline of the part.
     standard: ISO 129-1
@@ -455,6 +469,7 @@ rules:
     weight: blocks
   - id: dimensions.on_the_part
     step: dimensions
+    applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       Every dimension's extension lines start on the feature it measures; an overall dimension spans the part.
     origin: owner
@@ -462,6 +477,7 @@ rules:
     weight: blocks
   - id: dimensions.printed_as_read
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       A dimension prints its value and deviations in millimetres with the sheet's decimal sign, without modelling
       noise.
@@ -575,6 +591,7 @@ rules:
     weight: blocks
   - id: callouts.clear
     step: dimensions
+    applies: {not_sheet_types: [exploded]}
     text: >-
       Equal holes share one callout; a callout says what the model declares, never contradicts it, and is not
       crowded against another. The fit or thread is written out in it, so a sheet printed in black and white loses
@@ -608,6 +625,7 @@ rules:
     weight: blocks
   - id: tolerances.not_finer_than_needed
     step: tolerances
+    applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       A tolerance finer than IT6 is questioned; it costs a grinding or lapping operation.
     origin: harness
@@ -615,6 +633,7 @@ rules:
     weight: blocks
   - id: tolerances.general
     step: tolerances
+    applies: {not_sheet_types: [exploded, nesting]}
     text: >-
       The general tolerance is declared in the title block (ISO 2768 / ISO 22081; ISO 13920 for a weldment).
     standard: ISO 2768-1
@@ -830,7 +849,7 @@ rules:
     weight: warns
   - id: deliverables.cut_dxf
     step: deliverables
-    applies: {processes: [laser_plasma_water, wire_edm]}
+    applies: {processes: [laser_plasma_water, wire_edm], not_sheet_types: [welded, exploded, nesting]}
     text: >-
       A cut part is delivered with a 1:1 DXF of its outline (closed contours, no dimensions or title on the cut
       layer) besides the PDF, and the sheet says the part is cut from the DXF, never measured on the PDF.
@@ -853,8 +872,8 @@ rules:
     applies: {sheet_types: [nesting]}
     text: >-
       The stock is 1220 x 2440 mm (4 x 8 ft) or 1524 x 3048 mm (5 x 10 ft); each sheet of the layout is drawn to its
-      outline with its format written, one layout per material and thickness. Another format only on the engineer's
-      order.
+      outline with its format written, one layout per material and thickness. Other formats when the engineer declares
+      them.
     origin: owner
     sources: [owner]
     checks: []

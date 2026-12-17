@@ -8,10 +8,9 @@ intent file and where the independent review stands. Nothing is kept between cal
 """
 
 import logging
-from dataclasses import replace
 from typing import Any
 
-from cotaforge.drawing import catalog, context, plan
+from cotaforge.drawing import catalog, plan
 
 from cotaforge_mcp import design_memory, drawing_gate
 from cotaforge_mcp import drawing_requirements as reqs
@@ -27,15 +26,6 @@ MAX_LACKING = 110
 def _lacking(row: reqs.Requirement) -> str:
     said = "; ".join(row.lacking) or ("its answer does not count" if row.refused_answer else "")
     return said if len(said) <= MAX_LACKING else said[: MAX_LACKING - 1] + "…"
-
-
-def _words(text: str) -> str:
-    """An answer without the ``applies:`` it was typed with, nor the engineer's order appended to it."""
-    for prefix in design_memory.APPLIES_PREFIXES:
-        if text.lower().startswith(prefix):
-            text = text[len(prefix) :]
-            break
-    return text.split(" [ordered by ")[0].strip()
 
 
 def _review_pending(session: Session, info: Any) -> tuple[str, ...]:
@@ -82,19 +72,7 @@ def _carried(session: Session, info: Any) -> tuple[Any, bool]:
 def sheet_plan(session: Session, info: Any) -> plan.Plan:
     """The plan of the sheet ``info`` describes (a ``DrawingSheetInfo``: read WITH its review, or as the step left it)."""
     info, reviewed = _carried(session, info)
-    intent = reqs.find_intent(session.settings.workspace, session.doc_name)
-    sections = dict(intent.sections)
-    answered: set[str] = set()
-    for key, given in ((i.removeprefix(context.QUESTION_PREFIX), a) for i, a in info.answers.items()):
-        if f"{context.QUESTION_PREFIX}{key}" not in info.answers:
-            continue  # not an answer to a question of the plan
-        if key in context.DESIGN_KEYS and not given.ordered_by:
-            continue  # a design fact: the intent file says it or the engineer orders it, never the drafter's own word
-        answered.add(key)
-        if given.verdict == reqs.APPLIES and not sections.get(key):
-            sections[key] = _words(given.text)  # what the designer or the engineer said, where the intent file is silent
-    found = context.build(info.facts, sections, str(info.fields.get("material", "")))
-    found = replace(found, questions=tuple(q for q in found.questions if q.key not in answered))
+    found = drawing_gate.plan_context(session, info)
     rows = drawing_gate.sheet_requirements(session, info)
     open_codes: dict[str, int] = {}
     for finding in info.findings:

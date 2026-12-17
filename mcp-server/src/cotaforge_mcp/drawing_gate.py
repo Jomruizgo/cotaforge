@@ -42,7 +42,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from cotaforge.contract import (
@@ -55,6 +55,7 @@ from cotaforge.contract import (
     DrawingSheetInfo,
 )
 from cotaforge.contract.drawing_items import MAX_REMARKS, canonical_author
+from cotaforge.drawing import catalog
 from cotaforge.drawing import context as sheet_context
 from cotaforge.language import say
 from cotaforge.memory import MemoryEntry
@@ -297,6 +298,36 @@ def review_status(mode: str, wait_min: int, info: DrawingSheetInfo, now: float, 
     return miss
 
 
+def _answer_words(text: str) -> str:
+    """An answer without the ``applies:`` it was typed with, nor the engineer's order appended to it."""
+    for prefix in design_memory.APPLIES_PREFIXES:
+        if text.lower().startswith(prefix):
+            text = text[len(prefix) :]
+            break
+    return text.split(" [ordered by ")[0].strip()
+
+
+def plan_context(session: Session, info: DrawingSheetInfo) -> sheet_context.SheetContext:
+    """What this sheet is of (type, processes, features, open questions): the CAD's facts joined with the intent file and with
+    the answers of the sheet to the questions of the plan. A design fact (``DESIGN_KEYS``) closes only on the engineer's order,
+    and the type only with an answer that says which type it is: "does not apply" says nothing."""
+    intent = reqs.find_intent(session.settings.workspace, session.doc_name)
+    sections = dict(intent.sections)
+    answered: set[str] = set()
+    for key, given in ((i.removeprefix(sheet_context.QUESTION_PREFIX), a) for i, a in info.answers.items()):
+        if f"{sheet_context.QUESTION_PREFIX}{key}" not in info.answers:
+            continue  # not an answer to a question of the plan
+        if key in sheet_context.DESIGN_KEYS and not given.ordered_by:
+            continue  # a design fact: the intent file says it or the engineer orders it, never the drafter's own word
+        if key == "type" and given.verdict != reqs.APPLIES:
+            continue
+        answered.add(key)
+        if given.verdict == reqs.APPLIES and not sections.get(key):
+            sections[key] = _answer_words(given.text)  # what the designer or the engineer said, where the intent file is silent
+    found = sheet_context.build(info.facts, sections, str(info.fields.get("material", "")))
+    return replace(found, questions=tuple(q for q in found.questions if q.key not in answered))
+
+
 def missing(session: Session, sheet: DrawingSheetInfo, now: float | None = None) -> Missing:
     """Everything the export of ``sheet`` still waits for in the project's mode (``none``: nothing)."""
     brief = _brief(session)
@@ -308,8 +339,11 @@ def missing(session: Session, sheet: DrawingSheetInfo, now: float | None = None)
     rows = sheet_requirements(session, sheet)
     found.requirements = [r for r in rows if not r.closed]
     claimed = reqs.claimed_codes(rows)  # a row takes in its findings: they are shown and closed under it
+    excluded = catalog.load().excluded_codes(plan_context(session, sheet).sheet_type)  # a type whose method excludes a rule is not held by it
     found.findings = [
-        f for f in sheet.findings if f.blocking and not reqs.finding_closed(f) and f.code not in claimed
+        f
+        for f in sheet.findings
+        if f.blocking and not reqs.finding_closed(f) and f.code not in claimed and f.code not in excluded
     ]
     if brief.drawing_review == "own":
         found.questions = [q for q in sheet.questions if q.answer is None]
@@ -1233,7 +1267,7 @@ def answer(
         )
     if item_id.startswith(sheet_context.QUESTION_PREFIX) and item_id.removeprefix(sheet_context.QUESTION_PREFIX) in sheet_context.DESIGN_KEYS and not ordered:
         raise ToolError(
-            f"{item_id} is a design fact (the route of the part, what the function depends on, what seats on what): the intent file "
+            f"{item_id} is a design fact (which type of sheet it is, the route of the part, what the function depends on, what seats on what): the intent file "
             "says it, or the ENGINEER orders it. Your own word, and a bare 'does not apply', do not close it. Ask the designer "
             "(channel) and, if the engineer answers, record it with by=<his name> and reason=<his words>; Claude Code asks HIM "
             "to confirm that call",
