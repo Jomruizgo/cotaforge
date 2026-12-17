@@ -846,20 +846,28 @@ PROCESS_NEED = "the process"
 
 def _obvious(session: Session, info: DrawingSheetInfo) -> list[str]:
     """What is plainly open on the sheet and needs no judgement to see: one line each (the owner's rule: the drafter looks at its own
-    capture and fixes the obvious before it asks anybody to review)."""
+    capture and fixes the obvious before it asks anybody to review). Only what the sheet's type asks for: an assembly has no
+    material of its own, and the findings of a rule that is for part sheets never hold an assembly (the catalog's ``applies``)."""
+    sheet_type = plan_context(session, info).sheet_type
+    unheld = (catalog.load().unheld_codes(sheet_type) if sheet_type else set()) | excluded_codes(session, info)  # undecided: judge nothing out
     lines: list[str] = []
     claimed: set[str] = set()
     for row in sheet_requirements(session, info):
         process = row.id == "req.quantity_process" and PROCESS_NEED in row.lacking
         if row.closed or (row.id not in OBVIOUS_ROWS and not process):
             continue
-        what = [PROCESS_NEED] if process else list(row.lacking)
-        found = [f for f in info.findings if f.code in row.row.codes and f.blocking and not reqs.finding_closed(f)]
+        no_material = [n.en for n in row.row.needs if n.fact == "title_material" and sheet_type in sheet_context.NO_PROCESS]
+        what = [PROCESS_NEED] if process else [w for w in row.lacking if w not in no_material]
+        found = [
+            f for f in info.findings if f.code in row.row.codes and f.code not in unheld and f.blocking and not reqs.finding_closed(f)
+        ]
         claimed.update(row.row.codes)
+        if not what and not found:
+            continue  # what it lacked was a field this kind of sheet does not carry
         detail = "; ".join([*(f"lacking {w}" for w in what), *(f"{f.code}: {_short(f.message, 120)}" for f in found[:6])])
         lines.append(f"{row.id} ({row.row.title[1]}): {detail or 'open'}")
     for f in info.findings:
-        if f.code in OBVIOUS_FINDINGS and f.code not in claimed and f.blocking and not reqs.finding_closed(f):
+        if f.code in OBVIOUS_FINDINGS and f.code not in claimed and f.code not in unheld and f.blocking and not reqs.finding_closed(f):
             lines.append(f"{finding_id(f)}: {_short(f.message, 160)}")
     return lines
 

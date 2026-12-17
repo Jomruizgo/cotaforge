@@ -112,3 +112,25 @@ def test_the_own_mode_asks_nobody_so_the_obvious_does_not_hold_it(settings: Sett
     fake.findings = (POCKET,)
     call.ok("drawing", action="capture")
     assert "nobody outside is asked" in call.ok("drawing", action="request_review")
+
+
+def test_an_assembly_sheet_with_no_material_is_not_held_by_the_title_block_and_a_part_sheet_still_is(settings: Settings) -> None:
+    """An assembly has no material of its own (the catalog asks none of it: ``NO_PROCESS``): the material field is a part's."""
+    facts = {**ALL_ROWS_MET, "title_material": 0}
+    part, _ = session(settings, "engineer", facts)
+    part.ok("drawing", action="capture")
+    assert "lacking the material in the title block" in part.err("drawing", action="request_review")
+    assembly, _ = session(settings, "engineer", {**facts, "assembly": 1, "part": 0})
+    assembly.ok("drawing", action="capture")
+    assert "refused" not in assembly.ok("drawing", action="request_review")
+    no_scale, _ = session(settings, "engineer", {**facts, "assembly": 1, "part": 0, "title_scale": 0})
+    no_scale.ok("drawing", action="capture")
+    text = no_scale.err("drawing", action="request_review")  # the rest of the title block is still asked of an assembly
+    assert "lacking the scale" in text and "the material in the title block" not in text
+
+
+def test_a_feature_finding_does_not_hold_an_assembly_sheet(settings: Settings) -> None:
+    call, fake = session(settings, "fabricator", {**ALL_ROWS_MET, "assembly": 1, "part": 0})
+    fake.findings = (POCKET,)  # the rule that asks it is for part sheets (``applies.sheet_types``)
+    call.ok("drawing", action="capture")
+    assert "refused" not in call.ok("drawing", action="request_review")
